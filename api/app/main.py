@@ -1,18 +1,37 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from secrets import compare_digest
 from typing import Annotated
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
 from app.config import get_settings
+from app.models import Alert, Meeting, Rule, TranscriptLine, User
+from app.schemas import FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
+from app.store import Store, get_store
 
 logger = logging.getLogger(__name__)
+
+StoreDep = Annotated[Store, Depends(get_store)]
+
+
+async def require_meeting(meeting_id: str, store: StoreDep) -> Meeting:
+    meeting = await store.get_meeting(meeting_id)
+    if meeting is None or meeting.user_id != "demo":
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    return meeting
+
+
+MeetingDep = Annotated[Meeting, Depends(require_meeting)]
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Serialize read-modify-write operations for the single demo user.
+    user_lock = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -24,7 +43,7 @@ def create_app() -> FastAPI:
         request: Request,
         key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     ) -> None:
-        if not settings.API_KEY or request.scope["endpoint"] is health:
+        if not settings.API_KEY or request.scope["endpoint"] in (health, public_config):
             return
         if key is None or not compare_digest(key.encode(), settings.API_KEY.encode()):
             raise HTTPException(status_code=401, detail="Missing or invalid API key")
@@ -40,5 +59,83 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, bool]:
         return {"ok": True}
+
+    @app.get("/public-config")
+    async def public_config() -> dict[str, str]:
+        return {"vapid_public_key": settings.VAPID_PUBLIC_KEY}
+
+    @app.post("/meetings", status_code=201)
+    async def create_meeting(body: MeetingInput, store: StoreDep) -> Meeting:
+        rules = [Rule(id=uuid4().hex, text=rule.text, level=rule.level) for rule in body.rules]
+        meeting = Meeting(
+            meeting_id=uuid4().hex,
+            rules=rules,
+            **body.model_dump(exclude={"rules"}),
+        )
+        return await store.create_meeting(meeting)
+
+    @app.get("/meetings")
+    async def list_meetings(store: StoreDep) -> list[Meeting]:
+        return await store.list_meetings("demo")
+
+    @app.get("/meetings/{meeting_id}")
+    async def get_meeting(meeting: MeetingDep) -> Meeting:
+        return meeting
+
+    @app.get("/meetings/{meeting_id}/transcript")
+    async def get_transcript(
+        meeting: MeetingDep,
+        store: StoreDep,
+        after_seq: Annotated[int, Query(ge=-1)] = -1,
+        limit: Annotated[int, Query(ge=1)] = 500,
+    ) -> list[TranscriptLine]:
+        return await store.get_transcript(meeting.meeting_id, after_seq, limit)
+
+    @app.get("/meetings/{meeting_id}/alerts")
+    async def list_alerts(meeting: MeetingDep, store: StoreDep) -> list[Alert]:
+        return await store.list_alerts(meeting.meeting_id)
+
+    @app.post("/meetings/{meeting_id}/alerts/{alert_id}/feedback")
+    async def feedback(
+        meeting: MeetingDep, alert_id: str, body: FeedbackInput, store: StoreDep
+    ) -> Alert:
+        alert = await store.update_alert(meeting.meeting_id, alert_id, feedback=body.verdict)
+        if alert is None:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        if body.verdict == "down":
+            async with user_lock:
+                user = await store.get_user(meeting.user_id)
+                user.recent_thumbs_down.append(
+                    {"rule": alert.rule, "quote": alert.quote, "reason": alert.reason}
+                )
+                await store.put_user(user)
+        return alert
+
+    @app.get("/users/me")
+    async def get_user(store: StoreDep) -> User:
+        return await store.get_user("demo")
+
+    async def replace_subscription(
+        store: Store, endpoint: str, subscription: PushSubscription | None
+    ) -> User:
+        async with user_lock:
+            user = await store.get_user("demo")
+            user.push_subscriptions = [
+                item for item in user.push_subscriptions if item["endpoint"] != endpoint
+            ]
+            if subscription is not None:
+                user.push_subscriptions.append(
+                    subscription.model_dump(by_alias=True, exclude_unset=True)
+                )
+            await store.put_user(user)
+            return user
+
+    @app.post("/users/me/push-subscriptions")
+    async def subscribe(body: PushSubscription, store: StoreDep) -> User:
+        return await replace_subscription(store, body.endpoint, body)
+
+    @app.delete("/users/me/push-subscriptions")
+    async def unsubscribe(body: PushEndpoint, store: StoreDep) -> User:
+        return await replace_subscription(store, body.endpoint, None)
 
     return app

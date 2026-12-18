@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from secrets import token_hex
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, computed_field, field_validator
@@ -71,9 +72,14 @@ class Meeting(BaseModel):
         return value.astimezone(UTC) if value is not None else None
 
 
+def new_alert_id() -> str:
+    timestamp = utc_now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return f"{timestamp}-{token_hex(2)}"
+
+
 class Alert(BaseModel):
     meeting_id: str
-    alert_id: str
+    alert_id: str = Field(default_factory=new_alert_id)
     level: Level
     rule: str
     reason: str

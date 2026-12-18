@@ -19,9 +19,22 @@ Resources:
       AttributeDefinitions:
         - AttributeName: meeting_id
           AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
       KeySchema:
         - AttributeName: meeting_id
           KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: user_id-created_at
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
 
   TranscriptTable:
     Type: AWS::DynamoDB::Table
@@ -170,6 +183,10 @@ Resources:
                   - !GetAtt TranscriptTable.Arn
                   - !GetAtt AlertsTable.Arn
                   - !GetAtt UsersTable.Arn
+              - Sid: QueryMeetingsIndexes
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub "${MeetingsTable.Arn}/index/*"
               - Sid: MediaObjects
                 Effect: Allow
                 Action:
