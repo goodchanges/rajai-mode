@@ -66,9 +66,9 @@ Task: scaffold the repository exactly as described in AGENTS.md "Repo layout". T
 Do this:
 1. `git init` (default branch `main`) and a root .gitignore covering: Python (.venv, __pycache__, .pytest_cache, .ruff_cache), Node (node_modules, .next, out), all `.env` and `.env.*` files EXCEPT `.env.example`, meeting audio anywhere (*.wav, *.mp3, *.m4a, *.webm, *.ogg), and OS junk.
 2. Backend in api/:
-   - requirements.txt with pinned-compatible versions (use `~=`) for: fastapi, uvicorn[standard], pydantic, pydantic-settings, boto3, amazon-transcribe, rapidfuzz, jellyfish, pywebpush, httpx, python-dotenv.
+   - requirements.txt with pinned-compatible versions (use `~=`) for: fastapi, uvicorn[standard], pydantic, pydantic-settings, boto3, faster-whisper, rapidfuzz, jellyfish, pywebpush, httpx, python-dotenv.
    - requirements-dev.txt: -r requirements.txt, pytest, pytest-asyncio, moto[dynamodb,s3,sqs,scheduler], ruff.
-   - app/config.py: a Settings class (pydantic-settings) with every env var listed in AGENTS.md, sensible defaults for local dev (STORE=memory, AWS_REGION=ap-southeast-2, BEDROCK_FAST_MODEL_ID=apac.amazon.nova-lite-v1:0, BEDROCK_SUMMARY_MODEL_ID=apac.amazon.nova-pro-v1:0, TRANSCRIBE_LANGUAGE=en-IN, POLLY_VOICE_ID=Kajal, VEXA_API_URL=http://127.0.0.1:18056, JOIN_EARLY_SECONDS=60, AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300, WEB_BASE_URL=http://localhost:3000). Loads api/.env if present. A cached get_settings() function.
+   - app/config.py: a Settings class (pydantic-settings) with every env var listed in AGENTS.md, sensible defaults for local dev (STORE=memory, AWS_REGION=ap-southeast-2, BEDROCK_FAST_MODEL_ID=apac.amazon.nova-lite-v1:0, BEDROCK_SUMMARY_MODEL_ID=apac.amazon.nova-pro-v1:0, WHISPER_MODEL=small.en, WHISPER_COMPUTE_TYPE=int8, POLLY_VOICE_ID=Kajal, VEXA_API_URL=http://127.0.0.1:18056, JOIN_EARLY_SECONDS=60, AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300, WEB_BASE_URL=http://localhost:3000). Loads api/.env if present. A cached get_settings() function.
    - app/models.py with the models from AGENTS.md "Core interfaces" plus a Meeting model matching the rajai-meetings columns, an Alert model, and a User model.
    - app/main.py: create_app() factory, GET /health returning {"ok": true}. An API-key dependency: every route except /health requires header X-API-Key equal to settings.API_KEY; if API_KEY is empty, allow all requests but log a warning once at startup.
    - Empty packages (with __init__.py) for store, sources, engine, alerts.
@@ -170,27 +170,52 @@ The response has `bot_name` = `Ayush (AI notetaker)`, and the item appears in th
 
 ## 1.4 Transcript sources and the fixture maker
 
-**You do first:** `fixtures/practice.m4a` (or another audio format) exists.
+**You do first:** your practice recording is in `fixtures/` (`practice.m4a`, `.mp3`, `.wav` or `.mp4`).
+
+Amazon Transcribe is blocked for this account, so transcription runs locally with faster-whisper (open source, CPU). If you already ran the older Transcribe version of this prompt, use **1.4b** below instead.
 
 ```text
-Read AGENTS.md.
+Read AGENTS.md (speech-to-text is faster-whisper on CPU; Amazon Transcribe is blocked for this account).
 
 Task: the TranscriptSource implementations and a script that turns the practice recording into a transcript fixture.
 
-1. app/sources/base.py: the TranscriptSource Protocol from AGENTS.md.
-   Every source must buffer internally (an asyncio.Queue fed by its own capture task), so capture never stalls while the consumer is busy awaiting an AI check.
-2. app/sources/transcript_file.py: TranscriptFileSource(meeting_id, path, speed: float = 1.0). The file is fixtures/<name>.transcript.json: {"lines": [{"speaker", "text", "start_s", "end_s"}]}. It yields TranscriptLine objects in order, sleeping so that each line is emitted at its end_s / speed (relative to when lines() started). speed=0 means no sleeping at all (for evals). Assign seq 0,1,2...
-3. app/sources/audio_replay.py: AudioReplaySource(meeting_id, audio_path, language, speed=1.0). Uses ffmpeg (subprocess, `-ac 1 -ar 16000 -f s16le -`) to decode to 16 kHz mono PCM, streams it to Amazon Transcribe streaming with the `amazon-transcribe` SDK in ~100 ms chunks paced at real time / speed (default 1.0; do not allow speed above 2.0 because Transcribe expects near-real-time audio). Request speaker labels; if the service rejects speaker labels for the language, retry once without them and use speaker "Speaker 1". Yield only final (non-partial) results. start_s/end_s come from the result's timestamps. Raise a clear error if ffmpeg is not on PATH.
-4. scripts/make_fixture.py: CLI `python -m scripts.make_fixture fixtures/practice.m4a --name practice`. It uploads the audio to s3://<S3_BUCKET>/audio/<name><ext>, runs a Transcribe BATCH job (StartTranscriptionJob, LanguageCode from settings, ShowSpeakerLabels true, MaxSpeakerLabels 4, a unique job name), polls until done (print progress every 10 s, give up after 15 minutes), downloads the result JSON, and converts it to fixtures/<name>.transcript.json: group consecutive items by speaker into lines, start a new line at sentence-ending punctuation if the line is longer than 25 words, attach punctuation items to the previous word. Speaker labels become "Speaker 1", "Speaker 2"... Also print the first 15 lines for a quick look.
-5. Tests: TranscriptFileSource with speed=0 yields all lines in order with seq numbers; the batch-result converter turns a small hand-written Transcribe result JSON (put it in tests/data/) into the expected lines, including punctuation and speaker changes. Don't call AWS in tests.
+1. app/sources/base.py: the TranscriptSource Protocol from AGENTS.md. Every source buffers internally (an asyncio.Queue fed by its own capture task), so capture never stalls while the consumer awaits an AI check.
+2. app/sources/transcript_file.py: TranscriptFileSource(meeting_id, path, speed: float = 1.0). The file is fixtures/<name>.transcript.json: {"lines": [{"speaker", "text", "start_s", "end_s"}]}. It yields TranscriptLine objects in order, sleeping so each line is emitted at its end_s / speed (relative to when lines() started). speed=0 means no sleeping (for evals). Assign seq 0,1,2...
+3. app/stt.py: transcribe_file(path, initial_prompt) -> list of {"text", "start_s", "end_s"} using faster-whisper on CPU (model settings.WHISPER_MODEL, compute_type settings.WHISPER_COMPUTE_TYPE, language "en", vad_filter=True, beam_size 5). Load the model once and cache it. initial_prompt is e.g. "Meeting with Ayush (Ayu). Names: Ayush, Priya, Ayushman." so names are spelled right.
+4. scripts/make_fixture.py: `python -m scripts.make_fixture fixtures/practice.m4a --name practice --names "Ayush,Ayu,Priya,Ayushman"`. Transcribes locally, merges whisper segments into lines (start a new line after sentence-ending punctuation once a line has 8+ words, or at a gap of 1.5 s or more), speaker "Speaker 1" for all lines (no diarization), writes fixtures/<name>.transcript.json and prints every line with mm:ss times.
+5. Drop the audio-replay source: replay mode uses transcript files only.
+6. Tests: TranscriptFileSource with speed=0 yields all lines in order with seq numbers; the segment-to-line merger on hand-written segments. Don't load the whisper model in tests.
 
-Then run make_fixture.py for real on fixtures/practice.m4a (my AWS credentials are configured) and show me the first 15 lines. Run pytest and ruff; fix until green.
+Then run make_fixture.py for real and show me all the lines. Run pytest and ruff; fix until green.
+```
+
+### 1.4b If you already ran the Transcribe version
+
+Paste this into a new Codex conversation:
+
+```text
+Read AGENTS.md again: it changed. Amazon Transcribe is blocked for this account by a service control policy (both StartTranscriptionJob and StartStreamTranscription are denied), so speech-to-text is now faster-whisper on CPU.
+
+Change the uncommitted 1.4 work:
+1. Remove amazon-transcribe from api/requirements.txt and add faster-whisper (say which version). Remove TRANSCRIBE_LANGUAGE from config.py and .env.example; add WHISPER_MODEL (default small.en) and WHISPER_COMPUTE_TYPE (default int8).
+2. Add app/stt.py: transcribe_file(path, initial_prompt) -> list of {"text", "start_s", "end_s"} using faster-whisper on CPU (language "en", vad_filter=True, beam_size 5), model loaded once and cached.
+3. Rewrite scripts/make_fixture.py to transcribe locally (no S3, no Transcribe): `python -m scripts.make_fixture fixtures/practice.m4a --name practice --names "Ayush,Ayu,Priya,Ayushman"`. The names go into the initial prompt ("Meeting with Ayush (Ayu). Names: Ayush, Priya, Ayushman."). Merge whisper segments into lines (new line after sentence-ending punctuation once a line has 8+ words, or at a gap of 1.5 s or more), speaker "Speaker 1" for all lines. Write fixtures/<name>.transcript.json and print every line with mm:ss times. Keep the existing transcript-file format.
+4. Delete app/sources/audio_replay.py, its tests and the Transcribe batch-result converter and its test data. Replay mode uses transcript files only.
+5. In infra/template.yaml remove the transcribe:* permissions from the server role (don't deploy now; it goes out with day 2's deploy).
+6. Tests: the segment-to-line merger on hand-written segments. Don't load the whisper model in tests.
+
+Then: pip install -r requirements-dev.txt, run make_fixture.py on the practice recording (the first run downloads the small.en model, about 500 MB), and show me ALL the lines with times.
+Finally, check the recording against these 8 script lines and report, for each, whether it's present and its mm:ss time:
+"Priya, can you share your update first?" / "Ayushman from design sent the new mockups last night." / "the budget for phase two is now capped at eight lakh" / "Ayush, can you give us your update on the login page?" / "moving the launch from the 30th to the 23rd" / "Ayush, please take the payment bug" / small talk about fog / "thanks everyone".
+Report the gaps in seconds between the four trigger lines (budget, update, launch, payment bug).
+
+Run pytest and ruff; fix until green. Don't commit.
 ```
 
 **Check:**
 
-- `fixtures/practice.transcript.json` exists, and the eight script lines from 1.0 are in it, roughly word for word.
-- If your name came out wrong (for example "I use" instead of "Ayush"), that's normal for speech-to-text. Note how it was spelled; prompt 1.5 adds tests for exactly that spelling.
+- All 8 script lines appear in `fixtures/practice.transcript.json`, roughly word for word.
+- The four trigger lines are **at least 30 seconds apart**. If they're closer, the AI check may see two in one window and miss one: re-record with more filler between them (aim for 6–10 minutes) and run `make_fixture` again.
 - `git status` shows the `.transcript.json` but not the audio file.
 
 ---
@@ -215,7 +240,7 @@ Task: two pure, well-tested modules. No AWS calls here.
    - Rules: wake False → None. Level "summary" → passes through (it becomes a highlight, not an alert). Level "call" within call_cooldown_s of the previous call → downgraded to "notify". The same rule text firing again within 90 meeting-seconds → None. A quote that is a near duplicate (rapidfuzz partial_ratio >= 90) of any alert in the last 120 s → None.
 3. Tests (table-driven, many cases):
    - name_check: "Ayush, can you give us your update?" → hit, addressed; "Ayushman from design sent the mockups" → no hit; likely misspellings such as "Aayush" and "Ayus" → hit; "ayush" lowercase → hit; a long unrelated sentence → no hit; nickname match works.
-   - Also add test cases for the exact spellings of my name found in fixtures/practice.transcript.json (open the file and look for where lines 5:00 and 8:00 of the script were transcribed) and make sure they hit.
+   - Also add test cases using the real fixture lines from fixtures/practice.transcript.json: "We will pick up this later. Ayush, can you give us some updates about your login page?" → hit, addressed; "Ayush, please take the payment bug. It's yours for this print." → hit, addressed; "Ayushman from Design sent new mock-ups last night. They look clean." → no hit; "Okay, let's start. We have a few things to cover today. Priya, can you share your first update?" → no hit. Then run NameMatcher("Ayush", ["Ayu"]) over every line of the fixture and print the hits: exactly those two lines should hit.
    - noise: the cooldown downgrade, the 90 s same-rule suppression, duplicate quotes, summary pass-through.
 
 Run pytest and ruff; fix until green.

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from app.models import Level, SourceKind, utc_now
+from app.models import Level, utc_now
 
 
 def https_host(value: str) -> str:
@@ -42,7 +42,7 @@ class MeetingInput(BaseModel):
     nicknames: list[str] = Field(default_factory=list)
     rules: list[RuleInput] = Field(default_factory=list, max_length=10)
     start_at: AwareDatetime | None = None
-    source_kind: SourceKind = "live"
+    source_kind: Literal["live", "replay_transcript"] = "live"
     replay_name: str | None = None
 
     @field_validator("display_name")

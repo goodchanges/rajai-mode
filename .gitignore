@@ -19,6 +19,7 @@ out/
 *.wav
 *.mp3
 *.m4a
+/fixtures/*.mp4
 *.webm
 *.ogg
 

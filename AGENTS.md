@@ -21,11 +21,11 @@ Hackathon: Winter Hacks (AWS). Deadline: midnight IST, Sunday 20 December 2026. 
 
 | Part | Choice |
 | --- | --- |
-| Backend | Python 3.12+, FastAPI, uvicorn, pydantic v2, pydantic-settings, boto3, `amazon-transcribe` (AWS streaming SDK), `rapidfuzz`, `jellyfish`, `pywebpush`, `httpx`, `python-dotenv` |
+| Backend | Python 3.12+, FastAPI, uvicorn, pydantic v2, pydantic-settings, boto3, `faster-whisper` (local speech-to-text, CPU), `rapidfuzz`, `jellyfish`, `pywebpush`, `httpx`, `python-dotenv` |
 | Backend tests | pytest, pytest-asyncio, `moto[dynamodb,s3,sqs,scheduler]`, ruff |
 | Frontend | Next.js (App Router, TypeScript), Tailwind CSS, deployed on AWS Amplify Hosting |
 | Meeting bot | Vexa 0.12, self-hosted on one EC2 server with `make all` |
-| Speech-to-text | Amazon Transcribe streaming (replay mode, and live via `stt-adapter/`) |
+| Speech-to-text | **faster-whisper on CPU** (open source). Amazon Transcribe is blocked for this account by a service control policy (batch and streaming), and the GPU instance quota is 0. Fixtures are made locally with faster-whisper; live meetings use Vexa's bundled transcription service, or our `stt-adapter/` (an OpenAI-compatible faster-whisper server) if Vexa's can't run on CPU. Pass the user's name and nicknames as the initial prompt so names are spelled right. |
 | AI | Amazon Bedrock Converse API. Fast check: `BEDROCK_FAST_MODEL_ID` (default `apac.amazon.nova-lite-v1:0`). Summary: `BEDROCK_SUMMARY_MODEL_ID` (default `apac.amazon.nova-pro-v1:0`). Model IDs come from env, never hard-coded elsewhere. |
 | Voice | Amazon Polly, neural voice `Kajal` (en-IN) |
 | Wake-up | Web push with a loud alarm and the Polly voice message. No phone calls: Amazon Connect is not used (the account can't enable it). |
@@ -61,10 +61,10 @@ api/                      FastAPI backend
   requirements-dev.txt
   Dockerfile
   .env.example
-stt-adapter/              OpenAI-compatible /v1/audio/transcriptions → Amazon Transcribe (day 2)
+stt-adapter/              only if needed: OpenAI-compatible /v1/audio/transcriptions backed by faster-whisper on CPU (day 2)
 web/                      Next.js app
 infra/template.yaml       CloudFormation
-deploy/ec2/               setup script, docker-compose.yml for api + stt-adapter
+deploy/ec2/               setup script, docker-compose.yml for api (+ stt-adapter if used)
 fixtures/                 practice transcript JSON + expected moments (audio git-ignored)
 docs/                     architecture picture, write-up
 codex-prompts/            the prompts that drive this build
@@ -121,7 +121,7 @@ Meeting `status`: `scheduled → joining → live → ended` or `failed` or `can
 
 All listed in `api/.env.example`. Never read `os.environ` outside `config.py`.
 
-`AWS_REGION`, `STORE` (`dynamo`|`memory`), `API_KEY` (shared secret the web app sends as `X-API-Key`), `TABLE_MEETINGS`, `TABLE_TRANSCRIPT`, `TABLE_ALERTS`, `TABLE_USERS`, `S3_BUCKET`, `BEDROCK_FAST_MODEL_ID`, `BEDROCK_SUMMARY_MODEL_ID`, `TRANSCRIBE_LANGUAGE` (default `en-IN`), `POLLY_VOICE_ID` (default `Kajal`), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `WEB_BASE_URL`, `VEXA_API_URL` (default `http://127.0.0.1:18056`), `VEXA_API_KEY`, `SCHEDULER_QUEUE_URL`, `SCHEDULER_QUEUE_ARN`, `SCHEDULER_ROLE_ARN`, `JOIN_EARLY_SECONDS` (default 60), `AI_CHECK_INTERVAL_S` (default 15), `CALL_COOLDOWN_S` (default 300), `RUN_SCHEDULER_POLLER` (default false; true only on the server, so a laptop never consumes schedule messages), `FIXTURES_DIR` (repo-root `fixtures/` locally, `/app/fixtures` in the container).
+`AWS_REGION`, `STORE` (`dynamo`|`memory`), `API_KEY` (shared secret the web app sends as `X-API-Key`), `TABLE_MEETINGS`, `TABLE_TRANSCRIPT`, `TABLE_ALERTS`, `TABLE_USERS`, `S3_BUCKET`, `BEDROCK_FAST_MODEL_ID`, `BEDROCK_SUMMARY_MODEL_ID`, `WHISPER_MODEL` (default `small.en`), `WHISPER_COMPUTE_TYPE` (default `int8`), `POLLY_VOICE_ID` (default `Kajal`), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `WEB_BASE_URL`, `VEXA_API_URL` (default `http://127.0.0.1:18056`), `VEXA_API_KEY`, `SCHEDULER_QUEUE_URL`, `SCHEDULER_QUEUE_ARN`, `SCHEDULER_ROLE_ARN`, `JOIN_EARLY_SECONDS` (default 60), `AI_CHECK_INTERVAL_S` (default 15), `CALL_COOLDOWN_S` (default 300), `RUN_SCHEDULER_POLLER` (default false; true only on the server, so a laptop never consumes schedule messages), `FIXTURES_DIR` (repo-root `fixtures/` locally, `/app/fixtures` in the container).
 
 ## Vexa facts (checked 17 Dec 2026 against Vexa 0.12 docs; verify in the cloned repo)
 
@@ -132,6 +132,7 @@ All listed in `api/.env.example`. Never read `os.environ` outside `config.py`.
 - Stop: `DELETE /bots/{platform}/{native_meeting_id}`.
 - Meeting status values: `requested`, `joining`, `awaiting_admission`, `active`, `stopping`, `completed`, `failed` (and others).
 - Speech-to-text is a separate service: `TRANSCRIPTION_SERVICE_URL` + `TRANSCRIPTION_SERVICE_TOKEN` in Vexa's `.env`, pointing at any OpenAI-compatible `/v1/audio/transcriptions` endpoint. Without it `POST /bots` returns 503.
+- Our server is CPU-only (GPU quota is 0). Run Vexa's transcription on CPU with a small English model.
 - Not supported: custom bot image or video tile, sending chat messages, speaking. Don't build features that need them.
 
 ## Style

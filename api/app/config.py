@@ -24,7 +24,8 @@ class Settings(BaseSettings):
 
     BEDROCK_FAST_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
     BEDROCK_SUMMARY_MODEL_ID: str = "apac.amazon.nova-pro-v1:0"
-    TRANSCRIBE_LANGUAGE: str = "en-IN"
+    WHISPER_MODEL: str = "small.en"
+    WHISPER_COMPUTE_TYPE: str = "int8"
     POLLY_VOICE_ID: str = "Kajal"
 
     VAPID_PUBLIC_KEY: str = ""

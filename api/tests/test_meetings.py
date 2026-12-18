@@ -87,13 +87,10 @@ async def test_create_and_read_server_owned_fields(client: AsyncClient) -> None:
     assert (await client.get(f"/meetings/{meeting_id}")).json() == meeting
 
 
-@pytest.mark.parametrize("source", ["replay_transcript", "replay_audio"])
-async def test_replay_without_url_and_newest_first(
-    client: AsyncClient, store: MemoryStore, source: str
-) -> None:
+async def test_replay_without_url_and_newest_first(client: AsyncClient, store: MemoryStore) -> None:
     payload = {
         "display_name": "Sam",
-        "source_kind": source,
+        "source_kind": "replay_transcript",
         "replay_name": "demo",
         "rules": [],
         "nicknames": [],
@@ -150,6 +147,7 @@ async def test_live_hosts(client: AsyncClient, host: str) -> None:
         {"meeting_url": "https://-bad.zoom.us/abc"},
         {"meeting_url": "https://room..zoom.us/abc"},
         {"display_name": "   "},
+        {"source_kind": "replay_audio"},
         {"source_kind": "invalid"},
     ],
 )

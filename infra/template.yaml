@@ -208,15 +208,8 @@ Resources:
               - Sid: Speech
                 Effect: Allow
                 Action:
-                  - transcribe:StartStreamTranscription
-                  - transcribe:StartStreamTranscriptionWebSocket
-                  - transcribe:StartTranscriptionJob
                   - polly:SynthesizeSpeech
                 Resource: "*"
-              - Sid: ReadTranscriptionJobs
-                Effect: Allow
-                Action: transcribe:GetTranscriptionJob
-                Resource: !Sub "arn:${AWS::Partition}:transcribe:${AWS::Region}:${AWS::AccountId}:transcription-job/*"
               - Sid: ConsumeSchedulerQueue
                 Effect: Allow
                 Action:

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 2.1 | EC2 server and CloudFront in the template | 45 min |
 | 2.2 | Server setup script and Vexa install (you run it) | 1.5 h |
-| 2.3 | Speech-to-text adapter: Vexa → Amazon Transcribe | 2–3 h (time-boxed) |
+| 2.3 | Speech-to-text for live meetings (faster-whisper on CPU) | 2 h (time-boxed) |
 | 2.4 | Vexa client and the live transcript source | 1.5 h |
 | 2.5 | Scheduling with EventBridge Scheduler and SQS | 1 h |
 | 2.6 | Deploy the API and adapter to the server, end-to-end test | 1.5 h |
@@ -24,7 +24,7 @@ Read AGENTS.md and infra/template.yaml.
 
 Task: add the server and HTTPS front door to infra/template.yaml behind parameters, so day-1 resources are untouched.
 
-1. Parameters: DeployServer ("true"/"false", default "false"); InstanceType (default t3.xlarge); CloudFrontPrefixListId (String, default ""); ApiOriginDomain (String, default "").
+1. Parameters: DeployServer ("true"/"false", default "false"); InstanceType (default c7i.2xlarge: 8 vCPU / 16 GB, because speech-to-text runs on CPU; the account's vCPU quota is 16; if c7i isn't offered in ap-southeast-2, use m7i.2xlarge or t3.2xlarge); CloudFrontPrefixListId (String, default ""); ApiOriginDomain (String, default "").
 2. When DeployServer is "true":
    - Security group: NO port 22. Ingress only TCP 8000 from CloudFrontPrefixListId (SourcePrefixListId). All egress allowed.
    - EC2 instance: Ubuntu 24.04 amd64 AMI via the SSM public parameter /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id (use the {{resolve:ssm:...}} form or an AWS::SSM::Parameter::Value<AWS::EC2::Image::Id> parameter), the instance type parameter, the existing rajai-server-profile, a 60 GB gp3 root volume, IMDSv2 required with HttpPutResponseHopLimit 2 (so containers can get the instance role's credentials), tag Name=rajai-server. Login is through SSM Session Manager only (the role already has AmazonSSMManagedInstanceCore). No key pair.
@@ -87,41 +87,33 @@ To check the Vexa facts, clone https://github.com/Vexa-ai/vexa into vendor/vexa 
 
 ---
 
-## 2.3 Speech-to-text adapter (time-boxed: stop at 3 hours)
+## 2.3 Speech-to-text for live meetings (time-boxed: stop at 2 hours)
+
+Amazon Transcribe is blocked for this account and the GPU quota is 0, so live speech-to-text runs on the server's CPU with faster-whisper.
 
 **You do first:** nothing.
 
 ```text
 Read AGENTS.md. vendor/vexa holds the Vexa source (git-ignored).
 
-Task: stt-adapter/, a small service that lets Vexa use Amazon Transcribe. Vexa sends audio to an OpenAI-compatible POST /v1/audio/transcriptions endpoint (TRANSCRIPTION_SERVICE_URL + TRANSCRIPTION_SERVICE_TOKEN in Vexa's .env).
+Task: give Vexa a working speech-to-text service on our CPU-only server. Vexa sends audio to an OpenAI-compatible POST /v1/audio/transcriptions endpoint (TRANSCRIPTION_SERVICE_URL + TRANSCRIPTION_SERVICE_TOKEN in Vexa's .env).
 
-Step 1, research (report before coding): find in vendor/vexa exactly how Vexa calls the transcription service: which component makes the call, the full URL it builds from TRANSCRIPTION_SERVICE_URL, the auth header and format, the multipart fields (file, model, language, response_format, timestamp_granularities, prompt, ...), the audio format and typical chunk length it sends, the timeout it uses, and which response fields it reads (text, segments[].start/end/text, words, language, ...). Quote file paths and line numbers. Also find how deploy/transcription (the bundled service) answers, as the reference response.
+Step 1, research (report before building): in vendor/vexa find (a) exactly how Vexa calls the transcription service: which component makes the call, the URL it builds, the auth header, the multipart fields, the audio format and typical chunk length, the timeout, and which response fields it reads; quote file paths and line numbers; (b) whether deploy/transcription can run on CPU (device and compute-type settings, model choice, image size), and the exact commands to run it.
 
-Step 2, build stt-adapter/ (Python, FastAPI, its own requirements.txt, Dockerfile based on python:3.12-slim with ffmpeg installed):
-- POST /v1/audio/transcriptions that accepts exactly what Vexa sends and checks the token the way Vexa sends it (env STT_TOKEN).
-- Decode the upload with ffmpeg to 16 kHz mono s16le PCM, stream it to Amazon Transcribe streaming (amazon-transcribe SDK, language from env TRANSCRIBE_LANGUAGE, default en-IN; if Vexa passes a language like "en", still use TRANSCRIBE_LANGUAGE), pacing chunks at STT_PACE x real time (env, default 1.0). Collect final results only.
-- Answer in exactly the shape Vexa parses (match the reference service's response), with segment times relative to the start of the uploaded chunk and the language Vexa expects.
-- GET /health.
-- Log per request: audio seconds, processing seconds, characters returned. Never log the text at INFO.
-- Tests: the response shape against a fixture from step 1; auth rejects a wrong token; a fake Transcribe client.
+Step 2, pick ONE path and say why:
+- Path A (preferred if it supports CPU): run Vexa's own deploy/transcription on CPU with a small English model (small.en or base.en, int8). Write the exact steps into deploy/ec2/RUNBOOK.md.
+- Path B: build stt-adapter/ (Python, FastAPI, faster-whisper on CPU, Dockerfile on python:3.12-slim with ffmpeg) answering POST /v1/audio/transcriptions in exactly the shape Vexa parses, checking the token the way Vexa sends it (env STT_TOKEN), model from env WHISPER_MODEL (default small.en), compute type int8, GET /health. Reuse the logic of api/app/stt.py where sensible. Tests: response shape, auth, a fake model. Add it to deploy/ec2/docker-compose.yml as service stt-adapter, network_mode host, port 18300, restart unless-stopped, plus stt-adapter/.env.example.
 
-Step 3, a local benchmark script stt-adapter/bench.py: sends fixtures/practice.m4a cut into chunks of Vexa's typical length (from step 1) to the running adapter, with STT_PACE values 1, 2 and 4, and prints for each: errors, average latency per chunk, and the text of the chunk containing "login page". Run the adapter locally and run the bench. Recommend the fastest STT_PACE that gives no errors and correct text.
+Step 3, benchmark locally: cut the practice recording into chunks of Vexa's typical length and time the transcription per chunk with small.en and base.en on CPU (with Path A, run the same faster-whisper settings directly). Report seconds per chunk and the text of the chunk with "login page". On an 8-vCPU server expect roughly 2x faster than a laptop; recommend the model that keeps a chunk under ~3 s on the server.
 
-Step 4: add the adapter to deploy/ec2/docker-compose.yml (create it if missing) as service stt-adapter with network_mode host, listening on 0.0.0.0:18300, env_file /opt/rajai/stt-adapter/.env, restart unless-stopped. Add stt-adapter/.env.example. In deploy/ec2/RUNBOOK.md, add the steps to: start it, find the Docker network gateway address that the Vexa component from step 1 can reach the host at (`docker network inspect <vexa network> | jq '.[0].IPAM.Config'`), set TRANSCRIPTION_SERVICE_URL=http://<gateway>:18300 and TRANSCRIPTION_SERVICE_TOKEN=<STT_TOKEN> in /opt/vexa/.env, restart Vexa, and prove reachability with `docker exec <that container> curl -s http://<gateway>:18300/health` (or python/wget if curl is missing in that image).
+Step 4: in deploy/ec2/RUNBOOK.md add the steps to start the chosen service, find the Docker network gateway address that the calling Vexa component can reach the host at (`docker network inspect <network> | jq '.[0].IPAM.Config'`), set TRANSCRIPTION_SERVICE_URL and TRANSCRIPTION_SERVICE_TOKEN in /opt/vexa/.env, restart Vexa, and prove reachability with `docker exec <that container> curl -s http://<address>:<port>/health` (or python/wget if curl is missing).
 
-Run all tests. Report the research findings, bench results and anything you're unsure about.
+Run all tests. Report the research, the chosen path, the benchmark and anything you're unsure about.
 ```
 
-**You do:** on the server, follow the new RUNBOOK steps. Then join a bot with speech-to-text on (drop `"transcribe_enabled":false` from the 2.2 test), talk for a minute, and fetch `GET /transcripts/google_meet/<id>` on the server. You should see your words.
+**You do:** on the server, follow the new RUNBOOK steps. Then join a bot with speech-to-text on (drop `"transcribe_enabled":false` from the 2.2 test), talk for a minute, and fetch `GET /transcripts/google_meet/<id>` on the server. You should see your words within a few seconds.
 
-**If the adapter isn't working after 3 hours:** stop. Use Vexa's bundled transcription instead. Paste:
-
-```text
-Read AGENTS.md and vendor/vexa. The Amazon Transcribe adapter is not working in time. Find out whether Vexa's deploy/transcription service can run on CPU on our 4 vCPU / 16 GB server (smallest English-capable faster-whisper model), and write the exact steps to run it next to Vexa and point TRANSCRIPTION_SERVICE_URL at it. If CPU is too slow for live use (more than ~5 s per chunk), say so and give the steps for the hosted option instead (a token from vexa.ai/account), noting that it sends meeting audio to Vexa's servers. Update deploy/ec2/RUNBOOK.md and docs/eval-log.md with the decision.
-```
-
-Keep Amazon Transcribe in replay mode either way, and say in the write-up which path the live demo used.
+**If nothing works after 2 hours:** the last resort is Vexa's hosted transcription (a token from vexa.ai/account). It sends meeting audio to Vexa's servers, so use it only for your own test and demo meetings, and say so in the write-up.
 
 ---
 
@@ -220,6 +212,6 @@ Finally stop the server: `.\infra\server-stop.ps1`.
 
 - [ ] A meeting scheduled 3 minutes ahead got its bot on time, labelled "Ayush (AI notetaker)".
 - [ ] Live transcript arrived, and the trigger lines fired alerts.
-- [ ] You know which speech-to-text path the live bot uses (Transcribe adapter, or the fallback).
+- [ ] You know which speech-to-text path the live bot uses (Vexa's CPU transcription, our stt-adapter, or the hosted fallback).
 - [ ] Zoom and Teams results written down.
 - [ ] Server stopped; everything committed and pushed.

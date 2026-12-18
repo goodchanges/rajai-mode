@@ -1,0 +1,142 @@
+{
+  "lines": [
+    {
+      "speaker": "Speaker 1",
+      "text": "Hey, good morning. Can you hear me? Okay?",
+      "start_s": 2.0,
+      "end_s": 6.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Yes, yes, loud and clear.",
+      "start_s": 6.0,
+      "end_s": 8.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.",
+      "start_s": 10.0,
+      "end_s": 17.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Same here, it's freezing. I didn't want to leave the blanket.",
+      "start_s": 18.0,
+      "end_s": 22.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Okay, let's start. We have a few things to cover today. Priya, can you share your first update?",
+      "start_s": 23.0,
+      "end_s": 31.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Looks like Priya is not here. We'll come back to her later.",
+      "start_s": 32.0,
+      "end_s": 36.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Ayushman from Design sent new mock-ups last night. They look clean.",
+      "start_s": 37.0,
+      "end_s": 45.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "The colors are better than last time. I will share the link in the group after the call.",
+      "start_s": 45.0,
+      "end_s": 51.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Before the main stuff, the testing server was slow yesterday.",
+      "start_s": 51.0,
+      "end_s": 56.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "The DevOps team have fixed now. If anyone sees some issue, just directly contact.",
+      "start_s": 56.0,
+      "end_s": 63.0
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.",
+      "start_s": 63.0,
+      "end_s": 70.41
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "So no extra tools or paid services without asking first.",
+      "start_s": 70.41,
+      "end_s": 75.41
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Next, the client liked the demo last week. They want the dashboard to load faster on the phone.",
+      "start_s": 76.41,
+      "end_s": 85.41
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "We will pick up this later. Ayush, can you give us some updates about your login page?",
+      "start_s": 86.41,
+      "end_s": 94.91
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Login page is almost done. Just the OTP screen is left.",
+      "start_s": 99.18,
+      "end_s": 103.18
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Okay, nice. Ping me when it's merged. Code reviews are piling up.",
+      "start_s": 104.18,
+      "end_s": 111.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Everyone, please review at least two pull requests today.",
+      "start_s": 111.79,
+      "end_s": 116.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.",
+      "start_s": 117.79,
+      "end_s": 123.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "I think it's tight. The client wants it before the holidays.",
+      "start_s": 123.79,
+      "end_s": 127.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "QA will start testing from the Monday. Keep your branches clean and write proper commit messages.",
+      "start_s": 127.79,
+      "end_s": 134.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Ayush, please take the payment bug. It's yours for this print.",
+      "start_s": 134.79,
+      "end_s": 141.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Okay, got it. That's all for today. Stay warm, drink some chai. Thanks, everyone. Bye.",
+      "start_s": 141.79,
+      "end_s": 148.79
+    },
+    {
+      "speaker": "Speaker 1",
+      "text": "Bye, thanks.",
+      "start_s": 148.79,
+      "end_s": 150.79
+    }
+  ]
+}

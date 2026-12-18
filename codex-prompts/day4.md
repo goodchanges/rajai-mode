@@ -51,7 +51,7 @@ Task: write docs/WRITEUP.md, the hackathon write-up. Facts only from the repo an
 Sections:
 1. Inspiration (2–3 sentences: winter mornings, early international calls, missing the one moment that mattered).
 2. What it does (one paragraph + the 5-step user flow).
-3. How we built it: each AWS service and its job (Amazon Transcribe, Amazon Bedrock, Amazon Polly, EventBridge Scheduler, SQS, DynamoDB, S3, EC2, CloudFront, Amplify, CloudFormation), and Vexa as the open-source meeting bot self-hosted on AWS. Name the speech-to-text path the live demo really used.
+3. How we built it: each AWS service and its job (Amazon Bedrock, Amazon Polly, EventBridge Scheduler, SQS, DynamoDB, S3, EC2, CloudFront, Amplify, CloudFormation), and Vexa as the open-source meeting bot self-hosted on AWS. Name the speech-to-text path the live demo really used (faster-whisper on CPU, because Amazon Transcribe was blocked on our account).
 4. The wake engine: rules in plain language, name check, AI check every 15 s, quote verification so it can't make up a trigger, noise control, learning from thumbs-down. Include the eval result (caught x/4, false alarms).
 5. Honest by design: visible labelled bot, host admits it, never speaks or acts for the user, no cloned face or voice.
 6. Challenges we ran into (pull real ones from docs/eval-log.md and the RUNBOOK: e.g. speech-to-text misspelling names, Amazon Connect not being available on our account (so we switched to push alarms), getting the bot admitted).
