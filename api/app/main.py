@@ -8,13 +8,15 @@ from secrets import compare_digest
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 
+from app.alerts import polly
+from app.alerts.dispatcher import AlertDispatcher
 from app.config import get_settings
 from app.engine.ai_check import AiChecker
-from app.engine.runner import LoggingDispatcher, MeetingRunner, get_runner, stop_all_runners
+from app.engine.runner import MeetingRunner, get_runner, stop_all_runners
 from app.models import Alert, Meeting, Rule, TranscriptLine, User
-from app.schemas import FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
+from app.schemas import AlertDetail, FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
 from app.sources.transcript_file import TranscriptFileSource
 from app.store import Store, get_store
 
@@ -114,7 +116,12 @@ def create_app() -> FastAPI:
         path = await asyncio.to_thread(replay_path, settings.FIXTURES_DIR, meeting.replay_name)
         source = TranscriptFileSource(meeting.meeting_id, path, speed=speed)
         runner = MeetingRunner(
-            meeting, source, store, AiChecker(settings=settings), LoggingDispatcher(), settings
+            meeting,
+            source,
+            store,
+            AiChecker(settings=settings),
+            AlertDispatcher(store, settings, user_lock),
+            settings,
         )
         if not runner.start():
             raise HTTPException(status_code=409, detail="Meeting is already running")
@@ -140,6 +147,29 @@ def create_app() -> FastAPI:
     @app.get("/meetings/{meeting_id}/alerts")
     async def list_alerts(meeting: MeetingDep, store: StoreDep) -> list[Alert]:
         return await store.list_alerts(meeting.meeting_id)
+
+    @app.get("/meetings/{meeting_id}/alerts/{alert_id}")
+    async def get_alert(
+        meeting: MeetingDep, alert_id: str, store: StoreDep, response: Response
+    ) -> AlertDetail:
+        alert = await store.get_alert(meeting.meeting_id, alert_id)
+        if alert is None:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        response.headers["Cache-Control"] = "no-store"
+        audio_url = None
+        if alert.audio_key:
+            try:
+                audio_url = await polly.presigned_audio_url(alert.audio_key)
+            except polly.AUDIO_ERRORS as exc:
+                logger.warning(
+                    "Could not sign audio for alert %s (%s)", alert_id, type(exc).__name__
+                )
+        return AlertDetail(
+            **alert.model_dump(),
+            meeting_url=meeting.meeting_url,
+            display_name=meeting.display_name,
+            audio_url=audio_url,
+        )
 
     @app.post("/meetings/{meeting_id}/alerts/{alert_id}/feedback")
     async def feedback(

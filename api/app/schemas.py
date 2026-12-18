@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from app.models import Level, utc_now
+from app.models import Alert, Level, utc_now
 
 
 def https_host(value: str) -> str:
@@ -82,6 +82,12 @@ class MeetingInput(BaseModel):
             if host not in allowed_hosts and not zoom_subdomain:
                 raise ValueError("Use a Google Meet, Zoom or Teams meeting URL")
         return self
+
+
+class AlertDetail(Alert):
+    meeting_url: str | None
+    display_name: str
+    audio_url: str | None
 
 
 class FeedbackInput(BaseModel):

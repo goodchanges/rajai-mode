@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app import main
 from app.config import Settings
-from app.models import Meeting
+from app.models import Meeting, WakeDecision
 from app.store.memory import MemoryStore
 
 
@@ -97,6 +97,48 @@ async def test_invalid_replay(
     await store.update_meeting("m", replay_name=name)
     assert (await client.post("/meetings/m/start")).status_code == status
     assert main.get_runner("m") is None
+
+
+async def test_start_dispatches_and_alert_detail(
+    client: AsyncClient, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    meeting_url = "https://meet.google.com/abc-defg-hij"
+    await store.update_meeting("m", meeting_url=meeting_url, passcode="private")
+    decision = WakeDecision(
+        wake=True, level="call", rule="Ask me", reason="Someone asked.", quote="Ready?"
+    )
+    checker = Mock(check=AsyncMock(return_value=[decision]))
+    monkeypatch.setattr(main, "AiChecker", Mock(return_value=checker))
+    audio = AsyncMock(return_value="alerts/m/voice.mp3")
+    sign = AsyncMock(return_value="https://audio.test/temporary")
+    monkeypatch.setattr(main.polly, "save_alert_audio", audio)
+    monkeypatch.setattr(main.polly, "presigned_audio_url", sign)
+    assert (await client.post("/meetings/m/start?speed=0")).status_code == 202
+    async with asyncio.timeout(3):
+        while main.get_runner("m") is not None:
+            await asyncio.sleep(0.01)
+
+    (alert,) = await store.list_alerts("m")
+    audio.assert_awaited_once_with("m", alert.alert_id, "Sam, Someone asked. Join now.")
+    path = f"/meetings/m/alerts/{alert.alert_id}"
+    response = await client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        **alert.model_dump(mode="json"),
+        "meeting_url": meeting_url,
+        "display_name": "Sam",
+        "audio_url": "https://audio.test/temporary",
+    }
+    sign.assert_awaited_once_with("alerts/m/voice.mp3")
+    assert (await client.get("/meetings/m/alerts/unknown")).status_code == 404
+    await store.update_alert("m", alert.alert_id, audio_key=None)
+    assert (await client.get(path)).json()["audio_url"] is None
+    sign.assert_awaited_once()
+    await store.update_meeting("m", user_id="other")
+    assert (await client.get(path)).status_code == 404
+    del client.headers["X-API-Key"]
+    assert (await client.get(path)).status_code == 401
 
 
 @pytest.mark.parametrize("speed", ["-1", "inf", "nan"])

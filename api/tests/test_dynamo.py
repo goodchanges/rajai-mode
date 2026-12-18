@@ -122,6 +122,8 @@ async def test_alert_order_feedback_and_nested_numbers(store: DynamoStore) -> No
     await store.put_alert(earlier)
     await store.put_alert(alert.model_copy(update={"meeting_id": "other"}))
     assert await store.list_alerts("m") == [earlier, alert]
+    assert await store.get_alert("m", alert.alert_id) == alert
+    assert await store.get_alert("other", earlier.alert_id) is None
     updated = await store.update_alert("m", alert.alert_id, feedback="down")
     assert updated is not None and updated.feedback == "down"
     assert updated.at_s == 4.25 and updated.delivery_results == alert.delivery_results

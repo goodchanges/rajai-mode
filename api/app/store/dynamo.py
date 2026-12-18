@@ -162,6 +162,10 @@ class DynamoStore:
     async def put_alert(self, alert: Alert) -> None:
         await asyncio.to_thread(self._put, self._settings.TABLE_ALERTS, alert)
 
+    async def get_alert(self, meeting_id: str, alert_id: str) -> Alert | None:
+        key = {"meeting_id": meeting_id, "alert_id": alert_id}
+        return await asyncio.to_thread(self._get, self._settings.TABLE_ALERTS, key, Alert)
+
     async def list_alerts(self, meeting_id: str) -> list[Alert]:
         return await asyncio.to_thread(
             self._query,

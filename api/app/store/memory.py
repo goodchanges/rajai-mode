@@ -46,6 +46,9 @@ class MemoryStore:
     async def put_alert(self, alert: Alert) -> None:
         self._alerts.setdefault(alert.meeting_id, {})[alert.alert_id] = deepcopy(alert)
 
+    async def get_alert(self, meeting_id: str, alert_id: str) -> Alert | None:
+        return deepcopy(self._alerts.get(meeting_id, {}).get(alert_id))
+
     async def list_alerts(self, meeting_id: str) -> list[Alert]:
         alerts = self._alerts.get(meeting_id, {})
         return [deepcopy(alerts[key]) for key in sorted(alerts)]
