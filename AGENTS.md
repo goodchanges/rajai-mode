@@ -10,7 +10,7 @@ Hackathon: Winter Hacks (AWS). Deadline: midnight IST, Sunday 20 December 2026. 
 
 ## Hard rules (never break these)
 
-1. **The bot never pretends to be the user.** Its name is always `"<display_name> (AI notetaker)"`, built on the server. The API must reject or override any other bot name. No cloned voice, no animated face, no speaking in the meeting.
+1. **The bot never pretends to be the user.** Its name is always `"<display_name> - AI notetaker"`, built on the server. (No parentheses: Microsoft Teams rejects guest names with "(" or ")" and the bot then cannot join. Teams allows only letters, numbers, spaces and - ' _ @ . The server strips any other character from display_name before building the name.) The API must reject or override any other bot name. No cloned voice, no animated face, no speaking in the meeting.
 2. **No secrets in git.** Keys go in `.env` files that are git-ignored. Only `.env.example` files with placeholder values are committed.
 3. **No meeting audio in git.** `fixtures/*.wav`, `*.mp3`, `*.m4a`, `*.webm` are git-ignored. Transcript JSON fixtures are fine.
 4. **Don't guess external APIs.** For Vexa, read the cloned repo's source and docs. For AWS, use boto3's documented parameters. If unsure, write a tiny probe script and run it.
@@ -134,6 +134,7 @@ All listed in `api/.env.example`. Never read `os.environ` outside `config.py`.
 - Meeting status values: `requested`, `joining`, `awaiting_admission`, `active`, `stopping`, `completed`, `failed` (and others).
 - Speech-to-text is a separate service: `TRANSCRIPTION_SERVICE_URL` + `TRANSCRIPTION_SERVICE_TOKEN` in `vexa/deploy/compose/.env`, pointing at any OpenAI-compatible `/v1/audio/transcriptions` endpoint. Without it `POST /bots` returns 503.
 - Our server is CPU-only (GPU quota is 0) and small: m7i-flex.large, 2 vCPU / 8 GB, because the account is on the AWS Free plan (only free-tier instance types can launch). Live speech-to-text uses `base.en` int8; one bot at a time; add a 4 GB swap file. Run Vexa's transcription on CPU with a small English model.
+- Tested 19 Dec on our server: **Microsoft Teams works** (teams.live.com link with `?p=` passcode; the bot waits in the lobby and the host admits it). **Google Meet fails** for meetings hosted by a personal Gmail account: Google answers the signed-out bot with 403 "The caller does not have permission" and the join button never appears. Meet would need Vexa's authenticated-bot mode (a dedicated Google account). **The demo uses Teams.** Use Teams links in examples and checks.
 - Not supported: custom bot image or video tile, sending chat messages, speaking. Don't build features that need them.
 
 ## Style

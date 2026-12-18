@@ -60,7 +60,7 @@ Web (all calls through /api/backend):
 6. /new (Schedule a meeting), a client form:
    - Meeting link (required) and passcode (optional). Show the detected platform (Google Meet, Zoom, Teams) under the field, or an error for other links.
    - When: "Join now" or a date-time picker (local time; send ISO 8601 with the browser's offset).
-   - Your name and nicknames (comma separated). Under it, live preview text: The bot will join as "<name> (AI notetaker)".
+   - Your name and nicknames (comma separated). Under it, live preview text: The bot will join as "<name> - AI notetaker".
    - Optional selfie upload (presigned POST), with a preview card exactly like the one people will see on the dashboard: the photo with a banner across the bottom "<name>'s AI notetaker · away, will be alerted if needed". Add a note: "Your photo is shown on your dashboard and alerts. The bot itself joins with its name only."
    - Wake rules: a list of rows, each a text box and a level select (Call me / Notify me / Summary only), "Add rule" (max 10), remove buttons, and 3 example chips that add a row when tapped: "Call me if anyone asks for my update", "Notify me if the client talks about budget", "Call me if a deadline changes". If there are no rules, show: "No rules: I'll wake you for anything you'd regret missing."
    - Submit → POST /meetings → go to the meeting page. Show backend validation errors next to the right fields.
@@ -79,7 +79,7 @@ Read AGENTS.md and the existing web/ code.
 Task: /meetings/[id], the page the user (and the demo video) watches.
 
 1. Header: platform, start time, status chip, the bot name, and the selfie card from 3.2 if there is one.
-2. While joining: "Your notetaker is joining…"; when vexa_status is awaiting_admission: "Waiting for the host to let 'Ayush (AI notetaker)' in." When failed: the stored error in plain words and a "Try again" button (POST /meetings/{id}/start).
+2. While joining: "Your notetaker is joining…"; when vexa_status is awaiting_admission: "Waiting for the host to let 'Ayush - AI notetaker' in." When failed: the stored error in plain words and a "Try again" button (POST /meetings/{id}/start).
 3. While live: a transcript panel that polls GET /meetings/{id}/transcript?after_seq=<last> every 2 s and appends lines (speaker, mm:ss, text), auto-scrolling unless the user scrolled up; an alerts column polling every 3 s, newest first, each card with level (Call / Notify / Summary), reason, quote, time, and a link to the alert page. Highlight new alert cards for 5 s. Buttons: "I'm in" (POST im-in) and "Stop notetaker" (POST stop) with a confirm.
 4. When ended: the summary in sections (TL;DR, Tasks for you, Questions for you, Deadlines, Decisions, Highlights), hiding empty ones; "Regenerate summary" if summary_error; the full transcript collapsed under "Full transcript".
 5. Stop polling when the tab is hidden and resume when visible. Handle network errors with a small "Reconnecting…" banner, never a blank page.
@@ -184,7 +184,7 @@ Sections:
 1. Rajai Mode: the pitch line, a 3-sentence description, and a placeholder line for the demo video link.
 2. The problem (winter mornings, early calls with US or EU teams, flu, fog delays, power cuts) in 3 sentences.
 3. How it works, as the user sees it: schedule → write rules → sleep → get woken only if needed → join with one tap → summary.
-4. Honest by design: the bot always joins as "<Name> (AI notetaker)"; the host must let it in, so everyone sees it; it never speaks or acts for the user; no cloned face or voice.
+4. Honest by design: the bot always joins as "<Name> - AI notetaker"; the host must let it in, so everyone sees it; it never speaks or acts for the user; no cloned face or voice.
 5. Architecture: a Mermaid diagram (flowchart LR) with Web app (Amplify) → CloudFront → FastAPI on EC2; EventBridge Scheduler → SQS → FastAPI; FastAPI → Vexa bot → Meet/Zoom/Teams; Vexa → speech-to-text (faster-whisper on CPU on the same EC2 server, or the fallback actually used, per RUNBOOK); FastAPI → Bedrock (wake check, summary); FastAPI → Polly → S3; FastAPI → Web Push → phone; FastAPI ↔ DynamoDB. Then a table: each AWS service, and what it does here.
 6. The wake engine: name check, 15-second AI check with plain-language rules, quote verification, noise control, feedback. Include the latest eval result from docs/eval-log.md (caught x/4, false alarms).
 7. Run it yourself: prerequisites, CloudFormation deploy, server setup (link RUNBOOK), Amplify (link docs/amplify-setup.md), local dev.

@@ -29,7 +29,7 @@ Shot list (under 3:00 total):
 | 0:00–0:10 | Title card, voice-over | "Otter takes notes. Rajai Mode decides when to wake you." |
 | 0:10–0:35 | Cold, dark morning; phone shows a 7 am call with a US team; you stay under the blanket | The problem |
 | 0:35–1:05 | Screen: paste the link, upload the selfie, type an unusual custom rule | Plain-language rules |
-| 1:05–1:45 | The meeting: "Ayush (AI notetaker)" asks to join; the host admits it; small talk; then "Ayush, what's your update?" | Honest bot, real trigger |
+| 1:05–1:45 | The meeting: "Ayush - AI notetaker" asks to join; the host admits it; small talk; then "Ayush, what's your update?" | Honest bot, real trigger |
 | 1:45–2:10 | Phone alarm goes off, the voice explains why; one tap to join; notetaker leaves; thumbs up | The wake-up |
 | 2:10–2:35 | Summary page: decisions, your tasks, deadlines | After the meeting |
 | 2:35–2:55 | Architecture picture, AWS services named | Built on AWS |

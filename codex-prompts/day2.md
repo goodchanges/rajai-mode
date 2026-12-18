@@ -1,6 +1,6 @@
 # Day 2, Fri 18 Dec: the live bot on AWS
 
-**Goal for tonight:** a bot scheduled for a later time joins a Google Meet on its own as "Ayush (AI notetaker)", and its transcript reaches the wake engine, which fires alerts.
+**Goal for tonight:** a bot scheduled for a later time joins a Teams meeting (Google Meet blocks signed-out bots from personal-account meetings) on its own as "Ayush - AI notetaker", and its transcript reaches the wake engine, which fires alerts.
 
 | Prompt | What it builds | Time |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ RUNBOOK.md: numbered steps with the exact commands and what success looks like:
 3. Change the default secrets in /opt/vexa/.env before going further (list the exact variable names from .env.example: ADMIN_TOKEN, INTERNAL_API_SECRET, VEXA_DISPATCH_SIGNING_KEY, NEXTAUTH_SECRET or whatever the file really uses), generate values with `openssl rand -hex 32`, then restart Vexa with the right make target.
 4. Mint an API key: `make -s provision-token ADMIN_TOKEN=<token>`; save it as VEXA_API_KEY.
 5. A capture-only join test (no speech-to-text yet), with a Google Meet you host:
-   curl -s -X POST http://127.0.0.1:18056/bots -H "X-API-Key: $VEXA_API_KEY" -H "Content-Type: application/json" -d '{"meeting_url":"https://meet.google.com/xxx-xxxx-xxx","bot_name":"Ayush (AI notetaker)","transcribe_enabled":false}'
+   curl -s -X POST http://127.0.0.1:18056/bots -H "X-API-Key: $VEXA_API_KEY" -H "Content-Type: application/json" -d '{"meeting_url":"https://meet.google.com/xxx-xxxx-xxx","bot_name":"Ayush - AI notetaker","transcribe_enabled":false}'
    Then admit the bot in Meet, check `curl -s http://127.0.0.1:18056/bots/status -H "X-API-Key: $VEXA_API_KEY" | jq`, and stop it with `curl -s -X DELETE http://127.0.0.1:18056/bots/google_meet/xxx-xxxx-xxx -H "X-API-Key: $VEXA_API_KEY"`.
    Verify every path and field above against the Vexa repo's docs before writing them; correct them if the repo says otherwise.
 6. Troubleshooting: `docker ps`, `docker compose logs` in /opt/vexa (with the right compose file), what to do if the bot sits in awaiting_admission (admit it in Meet), and how to see a bot container's logs.
@@ -83,7 +83,7 @@ To check the Vexa facts, clone https://github.com/Vexa-ai/vexa into vendor/vexa 
 
 **You do:** commit and push, then in the Session Manager terminal follow `RUNBOOK.md` steps 1–5 (step 1 clones the repo to `/opt/rajai` and runs `setup.sh`).
 
-**Check:** the bot appears in your Meet as **Ayush (AI notetaker)**, you admit it, the status shows it active, and the DELETE makes it leave. This proves joining works before speech-to-text is in.
+**Check:** the bot appears in your Meet as **Ayush - AI notetaker**, you admit it, the status shows it active, and the DELETE makes it leave. This proves joining works before speech-to-text is in.
 
 ---
 
@@ -124,6 +124,8 @@ Run all tests. Report the research, the chosen path, the benchmark and anything 
 ```text
 Read AGENTS.md. vendor/vexa holds the Vexa source.
 
+First, a fix found in testing: Microsoft Teams refuses the guest name "Ayush (AI notetaker)" (parentheses are not allowed), so the bot sits on the pre-join screen forever. Change Meeting.bot_name in app/models.py to f"{clean_name} - AI notetaker", where clean_name is display_name with every character other than letters, digits, spaces and - ' _ @ . removed (collapse repeated spaces; if nothing is left, use "Someone"). Update the tests that expect the old format, and add one for a display_name with brackets or emoji. Then the task below.
+
 Task: live meetings through Vexa.
 
 1. app/vexa_client.py: an async httpx client (base URL settings.VEXA_API_URL, header X-API-Key settings.VEXA_API_KEY, 15 s timeout) with:
@@ -133,7 +135,7 @@ Task: live meetings through Vexa.
    - stop_bot(platform, native_meeting_id).
    Verify every path, field and status value against vendor/vexa and cite the files in comments.
 2. app/sources/vexa_live.py: VexaLiveSource(meeting, vexa_client, poll_s=2.0). lines() polls the transcript every poll_s; yields each segment once, only when completed is true, ordered by start; dedupes by segment_id (fall back to start+text if there's no id); maps to TranscriptLine (start_s=start, end_s=end, speaker or "Speaker 1"). Every 5 s it also checks the meeting status and stores it on our meeting as vexa_status (so the UI can show "Waiting to be admitted"). It ends when status is completed or failed, or when stop() is called, after one last transcript fetch.
-3. Route POST /meetings/{id}/start for source_kind "live": set status "joining", request the bot with bot_name taken from the stored meeting (always "<display_name> (AI notetaker)"), store platform and native_meeting_id, then run MeetingRunner with VexaLiveSource. If request_bot fails, set status "failed" with the error message stored on the meeting, and return 502 with the message.
+3. Route POST /meetings/{id}/start for source_kind "live": set status "joining", request the bot with bot_name taken from the stored meeting (always "<display_name> - AI notetaker"), store platform and native_meeting_id, then run MeetingRunner with VexaLiveSource. If request_bot fails, set status "failed" with the error message stored on the meeting, and return 502 with the message.
 4. Route POST /meetings/{id}/im-in: the user joined for real. Call stop_bot, record joined_at, stop the runner (the runner still does its final check and sets "ended"). Idempotent.
 5. POST /meetings/{id}/stop for live meetings also calls stop_bot.
 6. Tests using httpx.MockTransport for Vexa: request_bot including the 409 path; the source yields only completed segments, once each, in order; it ends on "completed"; im-in stops the bot and ends the runner; the bot_name sent to Vexa is always the server-built one.
@@ -197,7 +199,7 @@ Invoke-RestMethod https://<ApiUrl>/health
 Then the **end-to-end test** with your friend:
 
 1. Create a Google Meet. Run `python -m scripts.live_smoke https://meet.google.com/<id>` from `api/` with `API_URL` and `API_KEY` set.
-2. About 2 minutes later (start minus 60 s), "Ayush (AI notetaker)" asks to join. Admit it.
+2. About 2 minutes later (start minus 60 s), "Ayush - AI notetaker" asks to join. Admit it.
 3. Your friend says the four trigger lines from the day-1 script, spaced a minute apart.
 4. Watch alerts appear in the smoke output; your phone gets a push for each (after day 3's phone setup; until then, desktop Chrome).
 5. Leave the meeting; the bot leaves within ~2 minutes and the status becomes `ended`.
@@ -210,7 +212,7 @@ Finally stop the server: `.\infra\server-stop.ps1`.
 
 ## Day 2 go/no-go
 
-- [ ] A meeting scheduled 3 minutes ahead got its bot on time, labelled "Ayush (AI notetaker)".
+- [ ] A meeting scheduled 3 minutes ahead got its bot on time, labelled "Ayush - AI notetaker".
 - [ ] Live transcript arrived, and the trigger lines fired alerts.
 - [ ] You know which speech-to-text path the live bot uses (Vexa's CPU transcription, our stt-adapter, or the hosted fallback).
 - [ ] Zoom and Teams results written down.

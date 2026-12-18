@@ -43,7 +43,7 @@ If the same thing fails three times, stop, run `git diff` to see what changed, a
 
 No set of prompts makes a build mistake-free. These prompts are written so mistakes get caught early: every step has tests or a check you run yourself, each day ends with a go/no-go, and each risky part has a fallback. Read what Codex reports, run the checks, and commit only green steps.
 
-Two facts already decided from Vexa's docs (version 0.12): the bot **can't show a custom photo** in its video tile and **can't post in the meeting chat**. So the bot joins with its labelled name only, `"<Name> (AI notetaker)"`, and your selfie appears on the dashboard and alert page instead.
+Two facts already decided from Vexa's docs (version 0.12): the bot **can't show a custom photo** in its video tile and **can't post in the meeting chat**. So the bot joins with its labelled name only, `"<Name> - AI notetaker"`, and your selfie appears on the dashboard and alert page instead.
 
 ## Daily money habits
 

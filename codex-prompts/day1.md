@@ -145,7 +145,7 @@ Task: build the data layer and the meetings API.
 3. app/store/dynamo.py: DynamoStore using boto3 (run blocking calls via asyncio.to_thread). Convert floats to Decimal on write and back on read. Use Query for transcript pages and alerts. alert_id must be time-sortable: an ISO UTC timestamp with milliseconds plus a 4-char random suffix.
 4. app/store/__init__.py: get_store() returning the implementation chosen by settings.STORE (cached).
 5. Routes (all require X-API-Key):
-   - POST /meetings: body {meeting_url (required for live, optional for replay), passcode?, display_name, nicknames: [str], rules: [{text, level}], start_at? (ISO 8601 with offset; null = join now), source_kind: "live" | "replay_transcript" | "replay_audio", replay_name?}. Server sets meeting_id (uuid4 hex), user_id "demo", status "scheduled", auto_mode = (rules is empty), rule ids, created_at, and bot_name = f"{display_name} (AI notetaker)". Never accept bot_name from the client. Validate: display_name 1–40 chars, at most 10 rules, each rule 3–300 chars, start_at not in the past by more than 5 minutes. For source_kind "live", meeting_url must be https and its host must be one of meet.google.com, zoom.us, *.zoom.us, teams.microsoft.com, teams.live.com, teams.cloud.microsoft.
+   - POST /meetings: body {meeting_url (required for live, optional for replay), passcode?, display_name, nicknames: [str], rules: [{text, level}], start_at? (ISO 8601 with offset; null = join now), source_kind: "live" | "replay_transcript" | "replay_audio", replay_name?}. Server sets meeting_id (uuid4 hex), user_id "demo", status "scheduled", auto_mode = (rules is empty), rule ids, created_at, and bot_name = f"{display_name} - AI notetaker". Never accept bot_name from the client. Validate: display_name 1–40 chars, at most 10 rules, each rule 3–300 chars, start_at not in the past by more than 5 minutes. For source_kind "live", meeting_url must be https and its host must be one of meet.google.com, zoom.us, *.zoom.us, teams.microsoft.com, teams.live.com, teams.cloud.microsoft.
    - GET /meetings (newest first), GET /meetings/{id}.
    - GET /meetings/{id}/transcript?after_seq=-1
    - GET /meetings/{id}/alerts
@@ -164,7 +164,7 @@ $h = @{ "X-API-Key" = "<your API_KEY>" }
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/meetings -Headers $h -ContentType "application/json" -Body '{"meeting_url":"https://meet.google.com/abc-defg-hij","display_name":"Ayush","nicknames":["Ayu"],"rules":[{"text":"Call me if anyone asks for my update","level":"call"}],"source_kind":"live"}'
 ```
 
-The response has `bot_name` = `Ayush (AI notetaker)`, and the item appears in the DynamoDB console under `rajai-meetings`.
+The response has `bot_name` = `Ayush - AI notetaker`, and the item appears in the DynamoDB console under `rajai-meetings`.
 
 ---
 
