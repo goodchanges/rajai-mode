@@ -279,10 +279,10 @@ Task: the Bedrock AI check and the MeetingRunner that ties sources, checks and s
    - stop(): stops the source and finishes cleanly.
    - Any exception: log it, set status "failed", re-raise nothing (the server must keep running).
    - Keep a module-level registry of running runners by meeting_id so a meeting can't be started twice.
-4. Routes: POST /meetings/{id}/start. For source_kind "replay_transcript" start a TranscriptFileSource on fixtures/<replay_name>.transcript.json; "replay_audio" → AudioReplaySource on the first fixtures/<replay_name>.* audio file; "live" → return 501 for now (day 2). Optional query param speed (float, default 1.0). Runs the runner as a background asyncio task and returns 202 {"status": "live"}. Return 409 if already running. POST /meetings/{id}/stop stops it.
+4. Routes: POST /meetings/{id}/start. For source_kind "replay_transcript" start a TranscriptFileSource on fixtures/<replay_name>.transcript.json; "replay_audio" → 400 "Audio replay is not supported; use replay_transcript"; "live" → return 501 for now (day 2). Optional query param speed (float, default 1.0). Runs the runner as a background asyncio task and returns 202 {"status": "live"}. Return 409 if already running. POST /meetings/{id}/stop stops it.
 5. Tests with a FakeAiChecker (scripted decisions) and MemoryStore: the cadence (checks every 15 meeting-seconds at speed=0), an addressed name hit triggers an immediate check, the check window never contains lines after the one that triggered it, alerts carry at_s, the final check at the end, status transitions, a failure sets "failed". One test for AiChecker's quote validation using a fake converse function.
 
-Run pytest and ruff; fix until green.
+Run pytest and ruff; fix until green. Then one real smoke test against Bedrock (my AWS credentials are configured; region and model IDs come from api/.env): run AiChecker once on the window of fixtures/practice.transcript.json ending at the line containing "login page", with the rule "Call me if anyone asks for my update" (level call), and print the decision. It should be wake=true, level call, with the login-page quote.
 ```
 
 **Check:**
