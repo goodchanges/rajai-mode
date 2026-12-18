@@ -1,7 +1,9 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
 from uuid import uuid4
@@ -9,8 +11,11 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
 from app.config import get_settings
+from app.engine.ai_check import AiChecker
+from app.engine.runner import LoggingDispatcher, MeetingRunner, get_runner, stop_all_runners
 from app.models import Alert, Meeting, Rule, TranscriptLine, User
 from app.schemas import FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
+from app.sources.transcript_file import TranscriptFileSource
 from app.store import Store, get_store
 
 logger = logging.getLogger(__name__)
@@ -28,6 +33,15 @@ async def require_meeting(meeting_id: str, store: StoreDep) -> Meeting:
 MeetingDep = Annotated[Meeting, Depends(require_meeting)]
 
 
+def replay_path(directory: Path, name: str | None) -> Path:
+    if not name or not re.fullmatch(r"[\w.-]+", name, re.ASCII) or name in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid or missing replay name")
+    path = (directory / f"{name}.transcript.json").resolve()
+    if path.parent != directory or not path.is_file():
+        raise HTTPException(status_code=404, detail="Transcript fixture not found")
+    return path
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     # Serialize read-modify-write operations for the single demo user.
@@ -37,7 +51,10 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if not settings.API_KEY:
             logger.warning("API_KEY is empty. API authentication is disabled.")
-        yield
+        try:
+            yield
+        finally:
+            await stop_all_runners()
 
     async def require_api_key(
         request: Request,
@@ -81,6 +98,35 @@ def create_app() -> FastAPI:
     @app.get("/meetings/{meeting_id}")
     async def get_meeting(meeting: MeetingDep) -> Meeting:
         return meeting
+
+    @app.post("/meetings/{meeting_id}/start", status_code=202)
+    async def start_meeting(
+        meeting: MeetingDep,
+        store: StoreDep,
+        speed: Annotated[float, Query(ge=0, allow_inf_nan=False)] = 1.0,
+    ) -> dict[str, str]:
+        if meeting.source_kind == "replay_audio":
+            raise HTTPException(
+                status_code=400, detail="Audio replay is not supported; use replay_transcript"
+            )
+        if meeting.source_kind == "live":
+            raise HTTPException(status_code=501, detail="Live meetings are not supported yet")
+        path = await asyncio.to_thread(replay_path, settings.FIXTURES_DIR, meeting.replay_name)
+        source = TranscriptFileSource(meeting.meeting_id, path, speed=speed)
+        runner = MeetingRunner(
+            meeting, source, store, AiChecker(settings=settings), LoggingDispatcher(), settings
+        )
+        if not runner.start():
+            raise HTTPException(status_code=409, detail="Meeting is already running")
+        return {"status": "live"}
+
+    @app.post("/meetings/{meeting_id}/stop")
+    async def stop_meeting(meeting: MeetingDep, store: StoreDep) -> dict[str, str]:
+        runner = get_runner(meeting.meeting_id)
+        if runner is not None:
+            await runner.stop()
+            meeting = await require_meeting(meeting.meeting_id, store)
+        return {"status": meeting.status}
 
     @app.get("/meetings/{meeting_id}/transcript")
     async def get_transcript(

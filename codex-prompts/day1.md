@@ -310,13 +310,13 @@ Task: an evaluation harness for the wake engine, run against the practice fixtur
       {"text": "Notify me if a task is assigned to me", "level": "notify"}]}
 2. Write fixtures/practice.expected.json, using fixtures/practice.transcript.json to find the real start_s of each moment:
    {"must_wake": [
-      {"id": "budget", "phrase": "capped at eight lakh", "level": "notify"},
-      {"id": "update", "phrase": "update on the login page", "level": "call"},
-      {"id": "deadline", "phrase": "from the 30th to the 23rd", "level": "call"},
-      {"id": "task", "phrase": "payment bug", "level": "notify"}],
+      {"id": "budget", "phrase": "budget for the Phase 2 is now capped at 8 lakh", "level": "notify"},
+      {"id": "update", "phrase": "Ayush, can you give us some updates about your login page", "level": "call"},
+      {"id": "deadline", "phrase": "moving to the launch from 30th to 23rd", "level": "call"},
+      {"id": "task", "phrase": "Ayush, please take the payment bug", "level": "notify"}],
     "must_not_wake": [
-      {"id": "other_update", "phrase": "Priya, can you share your update"},
-      {"id": "soundalike", "phrase": "mockups"}]}
+      {"id": "other_update", "phrase": "Priya, can you share your first update"},
+      {"id": "soundalike", "phrase": "Ayushman from Design sent new mock-ups"}]}
    Phrases are matched fuzzily (rapidfuzz partial_ratio >= 80) against transcript lines, because speech-to-text won't be exact. If a phrase can't be found in the transcript, stop and tell me which.
 3. scripts/eval_wake.py: `python -m scripts.eval_wake practice [--auto] [--runs 3] [--model <id>]`. For each run: build a meeting in MemoryStore from the config (--auto drops the rules to test auto mode), run MeetingRunner with TranscriptFileSource(speed=0), the real AiChecker (real Bedrock) and the LoggingDispatcher. Then score:
    - A must_wake moment is CAUGHT if an alert (level notify or call) has at_s within 45 meeting-seconds after the end_s of the line matching its phrase. Record whether the level matched.

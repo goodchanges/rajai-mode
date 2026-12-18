@@ -1,0 +1,266 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.config import Settings
+from app.engine.runner import Dispatcher, MeetingRunner, get_runner
+from app.models import Alert, Level, Meeting, TranscriptLine, WakeDecision
+from app.sources.base import TranscriptSource
+from app.sources.transcript_file import TranscriptFileSource
+from app.store.memory import MemoryStore
+
+NOW = datetime(2026, 12, 18, tzinfo=UTC)
+
+
+class FakeAiChecker:
+    def __init__(self, *decisions: WakeDecision | Exception) -> None:
+        self.decisions = iter(decisions)
+        self.checks: list[tuple[float, list[float]]] = []
+        self.history: list[list[str]] = []
+
+    async def check(
+        self,
+        *,
+        window: list[TranscriptLine],
+        last_check_s: float,
+        alerts_sent: list[Alert],
+        **context: object,
+    ) -> WakeDecision:
+        await asyncio.sleep(0)  # Give a buffered source time to produce later lines.
+        self.checks.append((last_check_s, [line.end_s for line in window]))
+        self.history.append([alert.rule for alert in alerts_sent])
+        decision = next(self.decisions, WakeDecision(wake=False))
+        if isinstance(decision, Exception):
+            raise decision
+        return decision
+
+
+def replay(tmp_path: Path, *entries: tuple[float, str]) -> TranscriptFileSource:
+    lines = [
+        {"speaker": "Sam", "text": text, "start_s": end - 0.5, "end_s": end}
+        for end, text in entries
+    ]
+    path = tmp_path / "test.transcript.json"
+    path.write_text(json.dumps({"lines": lines}), encoding="utf-8")
+    return TranscriptFileSource("m", path, speed=0)
+
+
+async def make_runner(
+    store: MemoryStore,
+    source: TranscriptSource,
+    checker: FakeAiChecker,
+    dispatcher: Dispatcher | None = None,
+) -> MeetingRunner:
+    meeting = Meeting(
+        meeting_id="m", display_name="Ayush", nicknames=["Ayu"], source_kind="replay_transcript"
+    )
+    await store.create_meeting(meeting)
+    settings = Settings(_env_file=None, STORE="memory", AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300)
+    return MeetingRunner(
+        meeting, source, store, checker, dispatcher or AsyncMock(), settings, lambda: NOW
+    )
+
+
+async def test_instant_replay_checks_only_through_trigger_and_finishes_tail(tmp_path: Path) -> None:
+    store, checker = MemoryStore(), FakeAiChecker()
+    ends = [14, 15, 29, 30, 137, 139]
+    source = replay(tmp_path, *((end, "General discussion.") for end in ends))
+    runner = await make_runner(store, source, checker)
+    await runner.run()
+    assert checker.checks == [
+        (0, [14, 15]),
+        (15, [14, 15, 29, 30]),
+        (30, [29, 30, 137]),
+        (137, [29, 30, 137, 139]),
+    ]
+    assert [line.end_s for line in await store.get_transcript("m")] == ends
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.ended_at == NOW
+
+
+async def test_addressed_name_can_trigger_after_five_seconds(tmp_path: Path) -> None:
+    store, checker = MemoryStore(), FakeAiChecker()
+    source = replay(
+        tmp_path,
+        (15, "We have a few questions."),
+        (19, "Ayush, can you help?"),
+        (20, "Ayu, please send it."),
+        (25, "Ayush sent the file."),
+        (35, "Moving on."),
+    )
+    runner = await make_runner(store, source, checker)
+    await runner.run()
+    assert [ends[-1] for _, ends in checker.checks] == [15, 20, 35]
+
+
+def wake(level: Level, rule: str, quote: str) -> WakeDecision:
+    return WakeDecision(wake=True, level=level, rule=rule, quote=quote, reason="Your work changed.")
+
+
+async def test_noise_and_highlights_with_background_delivery(tmp_path: Path) -> None:
+    store = MemoryStore()
+    source = replay(
+        tmp_path,
+        (15, "Cut spending."),
+        (30, "No new tools."),
+        (45, "QA starts Monday."),
+        (60.25, "We launch early."),
+    )
+    checker = FakeAiChecker(
+        wake("call", "Budget", "Cut spending."),
+        wake("call", "Budget", "No new tools."),
+        wake("summary", "Testing", "QA starts Monday."),
+        wake("call", "Launch", "We launch early."),
+    )
+    both_started, release = asyncio.Event(), asyncio.Event()
+    started: list[Alert] = []
+    delivered: list[Alert] = []
+
+    async def dispatch(meeting: Meeting, alert: Alert) -> None:
+        assert alert in await store.list_alerts(meeting.meeting_id)
+        started.append(alert)
+        if len(started) == 2:
+            both_started.set()
+        await release.wait()
+        delivered.append(alert)
+
+    dispatcher = AsyncMock()
+    dispatcher.dispatch.side_effect = dispatch
+    runner = await make_runner(store, source, checker, dispatcher)
+    async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+        task = group.create_task(runner.run())
+        try:
+            await both_started.wait()
+            assert not task.done()
+        finally:
+            release.set()
+
+    alerts = sorted(await store.list_alerts("m"), key=lambda alert: alert.at_s)
+    assert [(alert.at_s, alert.level) for alert in alerts] == [
+        (15, "call"),
+        (45, "summary"),
+        (60.25, "notify"),
+    ]
+    assert sorted(delivered, key=lambda alert: alert.at_s) == [alerts[0], alerts[2]]
+    assert checker.history[1] == ["Budget"]
+
+
+async def test_failed_check_preserves_consumed_lines_and_marks_failed(tmp_path: Path) -> None:
+    store = MemoryStore()
+    checker = FakeAiChecker(RuntimeError("Check failed"))
+    source = replay(tmp_path, (4, "First."), (15, "Second."), (18, "Third."))
+    runner = await make_runner(store, source, checker)
+    await runner.run()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "failed"
+    assert [line.seq for line in await store.get_transcript("m")] == [0, 1]
+    assert await store.list_alerts("m") == []
+
+
+class IdleSource:
+    def __init__(self) -> None:
+        self.idle = asyncio.Event()
+        self.stopped = asyncio.Event()
+
+    async def lines(self) -> AsyncIterator[TranscriptLine]:
+        for i in range(26):
+            yield TranscriptLine(
+                meeting_id="m", seq=i, text="Hi", start_s=i / 10, end_s=(i + 1) / 10
+            )
+        self.idle.set()
+        await self.stopped.wait()
+
+    async def stop(self) -> None:
+        self.stopped.set()
+
+
+async def test_flush_by_count_then_by_time_while_idle_and_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.engine.runner.FLUSH_INTERVAL_S", 0.1)
+    batches: list[int] = []
+    flushed = asyncio.Event()
+
+    class RecordingStore(MemoryStore):
+        async def append_transcript_lines(self, lines: list[TranscriptLine]) -> None:
+            await super().append_transcript_lines(lines)
+            batches.append(len(lines))
+            if sum(batches) == 26:
+                flushed.set()
+
+    store, source, checker = RecordingStore(), IdleSource(), FakeAiChecker()
+    runner = await make_runner(store, source, checker)
+    async with asyncio.timeout(4), asyncio.TaskGroup() as group:
+        group.create_task(runner.run())
+        await source.idle.wait()
+        meeting = await store.get_meeting("m")
+        assert meeting and meeting.status == "live"
+        await flushed.wait()
+        assert batches == [25, 1]
+        await runner.stop()
+    assert source.stopped.is_set()
+    assert [ends[-1] for _, ends in checker.checks] == [2.6]
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended"
+
+
+async def test_failed_write_stops_idle_capture_and_releases_registry() -> None:
+    class BrokenStore(MemoryStore):
+        async def append_transcript_lines(self, lines: list[TranscriptLine]) -> None:
+            raise RuntimeError("Write failed")
+
+    store, source = BrokenStore(), IdleSource()
+    runner = await make_runner(store, source, FakeAiChecker())
+    async with asyncio.timeout(3):
+        await runner.run()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "failed" and meeting.error == "Write failed"
+    assert source.stopped.is_set()
+    assert get_runner("m") is None
+
+
+async def test_source_stop_failure_is_contained_and_pending_lines_are_saved() -> None:
+    class BrokenStop(IdleSource):
+        async def stop(self) -> None:
+            raise RuntimeError("Stop failed")
+
+    store, source = MemoryStore(), BrokenStop()
+    runner = await make_runner(store, source, FakeAiChecker())
+    async with asyncio.timeout(3):
+        assert runner.start()
+        await source.idle.wait()
+        await runner.stop()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "failed" and meeting.error == "Stop failed"
+    assert len(await store.get_transcript("m")) == 26
+    assert get_runner("m") is None
+
+
+async def test_failed_delivery_waits_for_other_deliveries(tmp_path: Path) -> None:
+    store = MemoryStore()
+    source = replay(tmp_path, (15, "Early launch."), (30, "Cut spending."))
+    checker = FakeAiChecker(
+        wake("notify", "Launch", "Early launch."), wake("notify", "Budget", "Cut spending.")
+    )
+    delivered = asyncio.Event()
+
+    async def dispatch(meeting: Meeting, alert: Alert) -> None:
+        assert meeting.status == "live"
+        if alert.rule == "Launch":
+            raise RuntimeError("Delivery failed")
+        await asyncio.sleep(0)
+        delivered.set()
+
+    dispatcher = AsyncMock()
+    dispatcher.dispatch.side_effect = dispatch
+    runner = await make_runner(store, source, checker, dispatcher)
+    await runner.run()
+    assert delivered.is_set()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "failed" and meeting.error == "Delivery failed"
+    assert len(await store.list_alerts("m")) == 2
