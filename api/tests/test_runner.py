@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -18,7 +18,7 @@ NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
 
 class FakeAiChecker:
-    def __init__(self, *decisions: WakeDecision | Exception) -> None:
+    def __init__(self, *decisions: list[WakeDecision] | Exception) -> None:
         self.decisions = iter(decisions)
         self.checks: list[tuple[float, list[float]]] = []
         self.history: list[list[str]] = []
@@ -30,14 +30,14 @@ class FakeAiChecker:
         last_check_s: float,
         alerts_sent: list[Alert],
         **context: object,
-    ) -> WakeDecision:
+    ) -> list[WakeDecision]:
         await asyncio.sleep(0)  # Give a buffered source time to produce later lines.
         self.checks.append((last_check_s, [line.end_s for line in window]))
         self.history.append([alert.rule for alert in alerts_sent])
-        decision = next(self.decisions, WakeDecision(wake=False))
-        if isinstance(decision, Exception):
-            raise decision
-        return decision
+        result = next(self.decisions, [])
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 def replay(tmp_path: Path, *entries: tuple[float, str]) -> TranscriptFileSource:
@@ -55,6 +55,8 @@ async def make_runner(
     source: TranscriptSource,
     checker: FakeAiChecker,
     dispatcher: Dispatcher | None = None,
+    *,
+    on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
 ) -> MeetingRunner:
     meeting = Meeting(
         meeting_id="m", display_name="Ayush", nicknames=["Ayu"], source_kind="replay_transcript"
@@ -62,7 +64,14 @@ async def make_runner(
     await store.create_meeting(meeting)
     settings = Settings(_env_file=None, STORE="memory", AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300)
     return MeetingRunner(
-        meeting, source, store, checker, dispatcher or AsyncMock(), settings, lambda: NOW
+        meeting,
+        source,
+        store,
+        checker,
+        dispatcher or AsyncMock(),
+        settings,
+        lambda: NOW,
+        on_gate=on_gate,
     )
 
 
@@ -112,10 +121,10 @@ async def test_noise_and_highlights_with_background_delivery(tmp_path: Path) -> 
         (60.25, "We launch early."),
     )
     checker = FakeAiChecker(
-        wake("call", "Budget", "Cut spending."),
-        wake("call", "Budget", "No new tools."),
-        wake("summary", "Testing", "QA starts Monday."),
-        wake("call", "Launch", "We launch early."),
+        [wake("call", "Budget", "Cut spending.")],
+        [wake("call", "Budget", "No new tools.")],
+        [wake("summary", "Testing", "QA starts Monday.")],
+        [wake("call", "Launch", "We launch early.")],
     )
     both_started, release = asyncio.Event(), asyncio.Event()
     started: list[Alert] = []
@@ -148,6 +157,56 @@ async def test_noise_and_highlights_with_background_delivery(tmp_path: Path) -> 
     ]
     assert sorted(delivered, key=lambda alert: alert.at_s) == [alerts[0], alerts[2]]
     assert checker.history[1] == ["Budget"]
+
+
+async def test_same_check_decisions_are_gated_in_order_and_traced(tmp_path: Path) -> None:
+    store = MemoryStore()
+    source = replay(
+        tmp_path,
+        (8, "Cut spending."),
+        (11, "No new tools."),
+        (15, "We launch early."),
+        (16, "QA starts Monday."),
+        (18, "Fix the login bug."),
+    )
+    first = [
+        wake("call", "Budget", "Cut spending."),
+        wake("call", "Budget", "No new tools."),
+        wake("call", "Launch", "We launch early."),
+    ]
+    final = [
+        wake("summary", "Testing", "QA starts Monday."),
+        WakeDecision(wake=False),
+        wake("notify", "Task", "Fix the login bug."),
+    ]
+    checker = FakeAiChecker(first, final)
+    dispatcher = AsyncMock()
+    events: list[tuple[WakeDecision, Alert | None]] = []
+    runner = await make_runner(
+        store, source, checker, dispatcher, on_gate=lambda d, a: events.append((d, a))
+    )
+    await runner.run()
+
+    assert checker.history == [[], ["Budget", "Launch"]]
+    assert [decision for decision, _ in events] == first + final
+    assert [(d.level, a.level if a else None) for d, a in events] == [
+        ("call", "call"),
+        ("call", None),
+        ("call", "notify"),
+        ("summary", "summary"),
+        (None, None),
+        ("notify", "notify"),
+    ]
+    admitted = [alert for _, alert in events if alert is not None]
+    assert [alert.at_s for alert in admitted] == [15, 15, 18, 18]
+    assert {a.alert_id: a for a in await store.list_alerts("m")} == {
+        a.alert_id: a for a in admitted
+    }
+    assert [call.args[1] for call in dispatcher.dispatch.await_args_list] == [
+        admitted[0],
+        admitted[1],
+        admitted[3],
+    ]
 
 
 async def test_failed_check_preserves_consumed_lines_and_marks_failed(tmp_path: Path) -> None:
@@ -245,7 +304,8 @@ async def test_failed_delivery_waits_for_other_deliveries(tmp_path: Path) -> Non
     store = MemoryStore()
     source = replay(tmp_path, (15, "Early launch."), (30, "Cut spending."))
     checker = FakeAiChecker(
-        wake("notify", "Launch", "Early launch."), wake("notify", "Budget", "Cut spending.")
+        [wake("notify", "Launch", "Early launch.")],
+        [wake("notify", "Budget", "Cut spending.")],
     )
     delivered = asyncio.Event()
 

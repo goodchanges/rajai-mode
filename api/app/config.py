@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     TABLE_USERS: str = "rajai-users"
     S3_BUCKET: str = ""
 
-    BEDROCK_FAST_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
+    BEDROCK_FAST_MODEL_ID: str = "apac.amazon.nova-pro-v1:0"
     BEDROCK_SUMMARY_MODEL_ID: str = "apac.amazon.nova-pro-v1:0"
     WHISPER_MODEL: str = "small.en"
     WHISPER_COMPUTE_TYPE: str = "int8"

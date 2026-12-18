@@ -1,0 +1,30 @@
+practice | auto | apac.amazon.nova-pro-v1:0 | ap-southeast-2
+
+Run 1/2
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 1: caught 4/4, level correct 4/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16265, output tokens 1091, estimated cost $0.017328 USD, $0.017328/run, $0.415881/hour at 240 checks/hour
+
+Run 2/2
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 2: caught 4/4, level correct 4/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16265, output tokens 1207, estimated cost $0.017718 USD, $0.017718/run, $0.425235/hour at 240 checks/hour
+
+Total: caught 8/8, level correct 8/8, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 2, checks 20
+Bedrock calls 20, input tokens 32530, output tokens 2298, estimated cost $0.035046 USD, $0.017523/run, $0.420558/hour at 240 checks/hour
+PASS

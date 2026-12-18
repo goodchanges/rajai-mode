@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app import main
 from app.config import Settings
-from app.models import Meeting, WakeDecision
+from app.models import Meeting
 from app.store.memory import MemoryStore
 
 
@@ -33,7 +33,7 @@ async def client(
 ) -> AsyncIterator[AsyncClient]:
     settings = Settings(API_KEY="test-key", FIXTURES_DIR=tmp_path, STORE="memory")
     monkeypatch.setattr(main, "get_settings", lambda: settings)
-    checker = Mock(check=AsyncMock(return_value=WakeDecision(wake=False)))
+    checker = Mock(check=AsyncMock(return_value=[]))
     monkeypatch.setattr(main, "AiChecker", Mock(return_value=checker))
     app = main.create_app()
     app.dependency_overrides[main.get_store] = lambda: store

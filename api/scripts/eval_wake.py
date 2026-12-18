@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -20,12 +20,14 @@ from app.models import Alert, Meeting, Rule, TranscriptLine
 from app.schemas import MeetingInput
 from app.sources.transcript_file import TranscriptFileSource
 from app.store.memory import MemoryStore
+from scripts.eval_trace import EvalTrace, GateEvent
 
 # Approximate Sydney USD per million input/output tokens. Check the Bedrock pricing
 # page before relying on these estimates: https://aws.amazon.com/bedrock/pricing/
 USD_PER_MILLION = {"nova-lite": (0.063, 0.252), "nova-pro": (0.84, 3.36)}
 MATCH_THRESHOLD = 80
 WINDOW_S = 45
+AUTO_REQUIRED = {"update", "deadline", "task"}
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,11 @@ class Assignment:
     alert: Alert
     moment: Moment | None
     method: Literal["quote", "time", "false alarm", "extra"]
+    gate: GateEvent | None = None
+
+    @property
+    def model_level(self) -> str:
+        return self.gate.model_level if self.gate else self.alert.level
 
 
 def similarity(first: str, second: str) -> float:
@@ -116,7 +123,7 @@ def score_alerts(moments: list[Moment], alerts: list[Alert]) -> list[Assignment]
 
 async def run_once(
     settings: Settings, config: MeetingInput, path: Path, auto: bool
-) -> tuple[list[Alert], Usage]:
+) -> tuple[list[Alert], Usage, EvalTrace]:
     store = MemoryStore()
     rules = (
         []
@@ -129,8 +136,15 @@ async def run_once(
         Meeting(meeting_id=uuid4().hex, rules=rules, **config.model_dump(exclude={"rules"}))
     )
     source = TranscriptFileSource(meeting.meeting_id, path, speed=0)
+    trace = EvalTrace()
     runner = MeetingRunner(
-        meeting, source, store, AiChecker(settings=settings), LoggingDispatcher(), settings
+        meeting,
+        source,
+        store,
+        AiChecker(settings=settings, on_check=trace.on_check),
+        LoggingDispatcher(),
+        settings,
+        on_gate=trace.on_gate,
     )
     with track_usage() as usage:
         await runner.run()
@@ -138,12 +152,16 @@ async def run_once(
     if finished is None or finished.status != "ended":
         reason = finished.error if finished else "meeting missing"
         raise RuntimeError(f"Replay failed after {usage.calls} calls: {reason}")
-    return await store.list_alerts(meeting.meeting_id), usage
+    alerts = {a.alert_id: a for a in await store.list_alerts(meeting.meeting_id)}
+    if alerts.keys() != trace.admitted.keys():
+        raise RuntimeError("Stored alerts and gate decisions disagree")
+    # Several alerts can have the same at_s. Keep the decision order for tied times.
+    return [alerts[key] for key in trace.admitted], usage, trace
 
 
 def print_table(moments: list[Moment], assignments: list[Assignment]) -> None:
     print(
-        f"{'Moment':<16} {'End s':>7} {'At s':>7}  {'Expected':<8} {'Actual':<8} Result / assignment"
+        f"{'Moment':<16} {'End s':>7} {'At s':>7}  {'Expected':<8} {'AI':<8} {'Stored':<8} Result"
     )
     seen = set()
     for row in assignments:
@@ -154,11 +172,15 @@ def print_table(moments: list[Moment], assignments: list[Assignment]) -> None:
         result = row.method.upper()
         if row.method in ("quote", "time"):
             result = f"CAUGHT by {row.method}"
-            if level != alert.level:
+            if level != row.model_level:
                 result += " (level mismatch)"
+        if row.gate and row.model_level != row.gate.decision.level:
+            result += f" (rule enforced {row.gate.decision.level})"
+        if row.gate and row.gate.downgraded:
+            result += " (downgraded by cooldown)"
         seen.add(name)
         print(
-            f"{name:<16} {end:>7} {alert.at_s:7.2f}  {level:<8} {alert.level:<8} "
+            f"{name:<16} {end:>7} {alert.at_s:7.2f}  {level:<8} {row.model_level:<8} {alert.level:<8} "
             f"{result} | {' '.join(alert.quote.split())}"
         )
     for moment in moments:
@@ -166,15 +188,23 @@ def print_table(moments: list[Moment], assignments: list[Assignment]) -> None:
             status = "MISSED" if moment.level else "CLEAR"
             print(
                 f"{moment.id:<16} {moment.line.end_s:7.2f} {'-':>7}  "
-                f"{moment.level or '-':<8} {'-':<8} {status}"
+                f"{moment.level or '-':<8} {'-':<8} {'-':<8} {status}"
             )
 
 
 def print_summary(
-    title: str, rows: list[Assignment], expected: int, usage: Usage, model: str
+    title: str,
+    rows: list[Assignment],
+    expected: int,
+    usage: Usage,
+    model: str,
+    *,
+    runs: int = 1,
+    checks: int = 0,
 ) -> bool:
     caught = [r for r in rows if r.method in ("quote", "time")]
-    correct = sum(r.moment is not None and r.alert.level == r.moment.level for r in caught)
+    correct = sum(r.moment is not None and r.model_level == r.moment.level for r in caught)
+    downgraded = sum(r.gate is not None and r.gate.downgraded for r in rows)
     false_alarms = sum(r.method == "false alarm" for r in rows)
     extras = sum(r.method == "extra" for r in rows)
     rates = next((rates for family, rates in USD_PER_MILLION.items() if family in model), None)
@@ -182,9 +212,12 @@ def print_summary(
     if rates:
         usd = (usage.input_tokens * rates[0] + usage.output_tokens * rates[1]) / 1_000_000
         cost = f"${usd:.6f} USD"
+        if checks:
+            cost += f", ${usd / runs:.6f}/run, ${usd * 240 / checks:.6f}/hour at 240 checks/hour"
     print(
         f"{title}: caught {len(caught)}/{expected}, level correct {correct}/{expected}, "
         f"false alarms {false_alarms}, extras {extras}\n"
+        f"Level scored pre-gate, downgraded by cooldown {downgraded}, checks {checks}\n"
         f"Bedrock calls {usage.calls}, input tokens {usage.input_tokens}, "
         f"output tokens {usage.output_tokens}, estimated cost {cost}",
         flush=True,
@@ -207,21 +240,35 @@ async def evaluate(name: str, auto: bool, runs: int, model: str | None) -> int:
     expected = sum(m.level is not None for m in moments)
     all_rows: list[Assignment] = []
     total = Usage()
+    checks = 0
     passed = True
     print(f"{name} | {'auto' if auto else 'custom'} | {model_id} | {settings.AWS_REGION}")
     for run in range(1, runs + 1):
         print(f"\nRun {run}/{runs}", flush=True)
-        alerts, usage = await run_once(settings, config, path, auto)
-        rows = score_alerts(moments, alerts)
+        alerts, usage, trace = await run_once(settings, config, path, auto)
+        rows = [
+            replace(row, gate=trace.admitted[row.alert.alert_id])
+            for row in score_alerts(moments, alerts)
+        ]
         print_table(moments, rows)
-        if not print_summary(f"Run {run}", rows, expected, usage, model_id):
-            passed = False
+        caught = {r.moment.id for r in rows if r.moment and r.method in ("quote", "time")}
+        for moment in moments:
+            if moment.level and moment.id not in caught:
+                trace.print_miss(moment.id, moment.line.seq)
+        checks += len(trace.checks)
+        complete = print_summary(
+            f"Run {run}", rows, expected, usage, model_id, checks=len(trace.checks)
+        )
+        if auto and name == "practice":
+            complete = AUTO_REQUIRED <= caught
+        passed = passed and complete
         all_rows.extend(rows)
         total.calls += usage.calls
         total.input_tokens += usage.input_tokens
         total.output_tokens += usage.output_tokens
 
-    print_summary("\nTotal", all_rows, expected * runs, total, model_id)
+    print_summary("\nTotal", all_rows, expected * runs, total, model_id, runs=runs, checks=checks)
+    print("PASS" if passed else "FAIL")
     return 0 if passed else 1
 
 

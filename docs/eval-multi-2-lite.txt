@@ -1,0 +1,205 @@
+practice | custom | apac.amazon.nova-lite-v1:0 | ap-southeast-2
+
+Run 1/3
+Moment             End s    At s  Expected AI       Stored   Result
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+budget             70.41       -  notify   -        -        MISSED
+MISS budget at check 70.41s | validation skipped item 1 (wake=false).
+Transcript window
+[00:02] Speaker 1: Hey, good morning. Can you hear me? Okay?
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+>> [00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+>> [00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+>> [01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "Notify me if the client talks about budget", "reason": "The client has mentioned a budget cap for Phase 2.", "quote": "Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh."}]}
+NoiseGate received no decisions.
+Run 1: caught 3/4, level correct 3/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16286, output tokens 1004, estimated cost $0.001279 USD, $0.001279/run, $0.030697/hour at 240 checks/hour
+
+Run 2/3
+Moment             End s    At s  Expected AI       Stored   Result
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+budget             70.41       -  notify   -        -        MISSED
+MISS budget at check 70.41s | validation skipped item 1 (wake=false).
+Transcript window
+[00:02] Speaker 1: Hey, good morning. Can you hear me? Okay?
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+>> [00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+>> [00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+>> [01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "Notify me if the client talks about budget", "reason": "The client has mentioned a budget cap for Phase 2.", "quote": "Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh."}]}
+NoiseGate received no decisions.
+Run 2: caught 3/4, level correct 3/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16286, output tokens 1052, estimated cost $0.001291 USD, $0.001291/run, $0.030987/hour at 240 checks/hour
+
+Run 3/3
+Moment             End s    At s  Expected AI       Stored   Result
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+budget             70.41       -  notify   -        -        MISSED
+MISS budget at check 70.41s | validation skipped item 1 (wake=false).
+Transcript window
+[00:02] Speaker 1: Hey, good morning. Can you hear me? Okay?
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+>> [00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+>> [00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+>> [01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "Notify me if the client talks about budget", "reason": "The client has mentioned a budget cap for Phase 2.", "quote": "Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh."}]}
+NoiseGate received no decisions.
+Run 3: caught 3/4, level correct 3/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16286, output tokens 1104, estimated cost $0.001304 USD, $0.001304/run, $0.031301/hour at 240 checks/hour
+
+Total: caught 9/12, level correct 9/12, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 3, checks 30
+Bedrock calls 30, input tokens 48858, output tokens 3160, estimated cost $0.003874 USD, $0.001291/run, $0.030995/hour at 240 checks/hour
+FAIL
+practice | auto | apac.amazon.nova-lite-v1:0 | ap-southeast-2
+
+Run 1/2
+Moment             End s    At s  Expected AI       Stored   Result
+update             94.91   94.91  call     call     call     CAUGHT by quote | We will pick up this later. Ayush, can you give us some updates about your login page?
+budget             70.41  111.79  notify   notify   notify   CAUGHT by time | Okay, nice. Ping me when it's merged. Code reviews are piling up.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+deadline          123.79       -  call     -        -        MISSED
+task              141.79       -  notify   -        -        MISSED
+MISS deadline at check 127.79s | validation skipped item 1 (wake=false), validation skipped item 2 (wake=false), validation skipped item 3 (wake=false).
+Transcript window
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+[00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+[00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+[01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+[01:10] Speaker 1: So no extra tools or paid services without asking first.
+[01:16] Speaker 1: Next, the client liked the demo last week. They want the dashboard to load faster on the phone.
+[01:26] Speaker 1: We will pick up this later. Ayush, can you give us some updates about your login page?
+[01:39] Speaker 1: Login page is almost done. Just the OTP screen is left.
+[01:44] Speaker 1: Okay, nice. Ping me when it's merged. Code reviews are piling up.
+>> [01:51] Speaker 1: Everyone, please review at least two pull requests today.
+>> [01:57] Speaker 1: We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+>> [02:03] Speaker 1: I think it's tight. The client wants it before the holidays.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "auto: Notify me if a task is assigned to me or I am asked to take ownership", "reason": "The task is not assigned to Ayush, but rather a general request for code reviews.", "quote": "Okay, nice. Ping me when it's merged. Code reviews are piling up."}, {"wake": false, "level": "notify", "rule": "auto: Call me if any deadline, launch date or agreed plan changes", "reason": "The launch date has changed, but it does not specifically address Ayush.", "quote": "We are moving to the launch from 30th to 23rd. So everything shifts a week earlier."}, {"wake": false, "level": "summary", "rule": null, "reason": "The client wants the dashboard to load faster on the phone, but it does not specifically address Ayush.", "quote": "The client liked the demo last week. They want the dashboard to load faster on the phone."}]}
+NoiseGate received no decisions.
+MISS task at check 141.79s | NoiseGate suppressed item 1, validation skipped item 2 (quote not found in new speech).
+Transcript window
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+[00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+[00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+[01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+[01:10] Speaker 1: So no extra tools or paid services without asking first.
+[01:16] Speaker 1: Next, the client liked the demo last week. They want the dashboard to load faster on the phone.
+[01:26] Speaker 1: We will pick up this later. Ayush, can you give us some updates about your login page?
+[01:39] Speaker 1: Login page is almost done. Just the OTP screen is left.
+[01:44] Speaker 1: Okay, nice. Ping me when it's merged. Code reviews are piling up.
+[01:51] Speaker 1: Everyone, please review at least two pull requests today.
+[01:57] Speaker 1: We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+[02:03] Speaker 1: I think it's tight. The client wants it before the holidays.
+>> [02:07] Speaker 1: QA will start testing from the Monday. Keep your branches clean and write proper commit messages.
+>> [02:14] Speaker 1: Ayush, please take the payment bug. It's yours for this print.
+Raw tool output
+{"decisions": [{"wake": true, "level": "notify", "rule": "auto: Notify me if a task is assigned to me or I am asked to take ownership", "reason": "Ayush is assigned a new task to take the payment bug.", "quote": "Ayush, please take the payment bug. It's yours for this print."}, {"wake": true, "level": "call", "rule": "auto: Call me if a new question or request addresses me by name", "reason": "Ayush is asked to give updates about the login page.", "quote": "We will pick up this later. Ayush, can you give us some updates about your login page?"}]}
+NoiseGate item 1 | suppressed notify
+Run 1: caught 2/4, level correct 2/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 0, checks 10
+Bedrock calls 20, input tokens 15854, output tokens 1338, estimated cost $0.001336 USD, $0.001336/run, $0.032063/hour at 240 checks/hour
+
+Run 2/2
+Moment             End s    At s  Expected AI       Stored   Result
+update             94.91   94.91  call     call     call     CAUGHT by quote | We will pick up this later. Ayush, can you give us some updates about your login page?
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+budget             70.41       -  notify   -        -        MISSED
+deadline          123.79       -  call     -        -        MISSED
+MISS budget at check 70.41s | validation skipped item 1 (wake=false).
+Transcript window
+[00:02] Speaker 1: Hey, good morning. Can you hear me? Okay?
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+>> [00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+>> [00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+>> [01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "auto: Notify me if a decision changes my work, including budget or scope limits", "reason": "The budget for Phase 2 has been capped at 8 lakh, which may impact the project's scope or resources.", "quote": "Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh."}]}
+NoiseGate received no decisions.
+MISS deadline at check 127.79s | validation skipped item 1 (wake=false), validation skipped item 2 (wake=false), validation skipped item 3 (wake=false).
+Transcript window
+[00:06] Speaker 1: Yes, yes, loud and clear.
+[00:10] Speaker 1: This fog is crazy today. I couldn't even see the end of my street. It took me 40 minutes to get a chai.
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+[00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+[00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+[01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+[01:10] Speaker 1: So no extra tools or paid services without asking first.
+[01:16] Speaker 1: Next, the client liked the demo last week. They want the dashboard to load faster on the phone.
+[01:26] Speaker 1: We will pick up this later. Ayush, can you give us some updates about your login page?
+[01:39] Speaker 1: Login page is almost done. Just the OTP screen is left.
+[01:44] Speaker 1: Okay, nice. Ping me when it's merged. Code reviews are piling up.
+>> [01:51] Speaker 1: Everyone, please review at least two pull requests today.
+>> [01:57] Speaker 1: We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+>> [02:03] Speaker 1: I think it's tight. The client wants it before the holidays.
+Raw tool output
+{"decisions": [{"wake": false, "level": "notify", "rule": "auto: Notify me if a decision changes my work, including budget or scope limits", "reason": "The budget for Phase 2 has been capped at 8 lakh, which may affect the scope of work.", "quote": "The client says the budget for the Phase 2 is now capped at 8 lakh. So no extra tools or paid services without asking first."}, {"wake": false, "level": "notify", "rule": "auto: Call me if any deadline, launch date or agreed plan changes", "reason": "The launch date has been moved up from the 30th to the 23rd, which is a week earlier.", "quote": "We are moving to the launch from 30th to 23rd. So everything shifts a week earlier."}, {"wake": false, "level": "summary", "rule": null, "reason": "No personal request, update question, or task assignment to Ayush.", "quote": "Everyone, please review at least two pull requests today."}]}
+NoiseGate received no decisions.
+Run 2: caught 2/4, level correct 2/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 0, checks 10
+Bedrock calls 20, input tokens 15760, output tokens 1381, estimated cost $0.001341 USD, $0.001341/run, $0.032181/hour at 240 checks/hour
+
+Total: caught 4/8, level correct 4/8, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 0, checks 20
+Bedrock calls 40, input tokens 31614, output tokens 2719, estimated cost $0.002677 USD, $0.001338/run, $0.032122/hour at 240 checks/hour
+FAIL

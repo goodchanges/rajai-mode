@@ -7,12 +7,10 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app import bedrock
+from app.engine.ai_check import REPORT_DECISIONS
 
 MESSAGES = [{"role": "user", "content": [{"text": "Private transcript"}]}]
-SPEC = {
-    "name": "report_decision",
-    "inputSchema": {"json": {"type": "object", "properties": {"wake": {"type": "boolean"}}}},
-}
+SPEC = REPORT_DECISIONS
 
 
 def response(*blocks: dict[str, Any]) -> dict[str, Any]:
@@ -32,7 +30,7 @@ def converse(monkeypatch: pytest.MonkeyPatch) -> Mock:
     client = Mock()
     client.converse.return_value = response(
         {"text": "Here is the result."},
-        {"toolUse": {"name": "report_decision", "input": {"wake": True}}},
+        {"toolUse": {"name": "report_decisions", "input": {"decisions": []}}},
     )
     monkeypatch.setattr(bedrock, "_client", lambda: client)
     monkeypatch.setattr(bedrock, "_model_modes", {})
@@ -43,7 +41,7 @@ async def test_named_tool_and_one_log_per_model(
     converse: Mock, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=bedrock.__name__)
-    assert await invoke() == {"wake": True}
+    assert await invoke() == {"decisions": []}
     await invoke()
     await invoke("other-model")
     request = converse.call_args_list[0].kwargs
@@ -64,7 +62,7 @@ async def test_model_remembers_any_choice(converse: Mock) -> None:
         converse.return_value,
         converse.return_value,
     ]
-    assert await invoke() == await invoke() == {"wake": True}
+    assert await invoke() == await invoke() == {"decisions": []}
     choices = [c.kwargs["toolConfig"]["toolChoice"] for c in converse.call_args_list]
     assert choices == [{"tool": {"name": SPEC["name"]}}, {"any": {}}, {"any": {}}]
 
@@ -74,11 +72,13 @@ async def test_json_fallback_parses_only_first_object(converse: Mock) -> None:
         error("ValidationException", "Tool choice is unsupported"),
         error("ValidationException", "Model does not support tools"),
         response(
-            {"text": 'Result\n```json\n{"wake":false,"detail":{"quote":"}!"}}'},
+            {"text": 'Result\n```json\n{"decisions":[{"wake":true,"quote":"}!"}]}'},
             {"text": '\n```\n{"wake": true}'},
         ),
     ]
-    assert await invoke() == {"wake": False, "detail": {"quote": "}!"}}
+    assert await invoke() == {"decisions": [{"wake": True, "quote": "}!"}]}
+    for attempt in converse.call_args_list:
+        assert attempt.kwargs["inferenceConfig"] == {"temperature": 0, "maxTokens": 2048}
     request = converse.call_args.kwargs
     assert "toolConfig" not in request
     assert "JSON" in request["system"][0]["text"]
@@ -107,7 +107,7 @@ async def test_throttle_backoff(
         with pytest.raises(ClientError, match="ThrottlingException"):
             await invoke()
     else:
-        assert await invoke() == {"wake": True}
+        assert await invoke() == {"decisions": []}
     assert sleep.await_args_list == [call(1), call(2), call(4)]
     assert converse.call_count == 4
 
@@ -154,7 +154,7 @@ async def test_usage_counts_attempts_and_tokens_across_fallback(
         },
     ]
     with bedrock.track_usage() as usage:
-        assert await invoke() == {"wake": True}
+        assert await invoke() == {"decisions": []}
     assert usage == bedrock.Usage(calls=3, input_tokens=210, output_tokens=18)
 
 

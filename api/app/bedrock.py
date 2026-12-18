@@ -89,7 +89,7 @@ def _request(
     request: dict[str, Any] = {
         "modelId": model_id,
         "messages": messages,
-        "inferenceConfig": {"temperature": 0},
+        "inferenceConfig": {"temperature": 0, "maxTokens": 2048},
     }
     if mode == "json":
         schema = json.dumps(tool_spec["inputSchema"]["json"], ensure_ascii=False)

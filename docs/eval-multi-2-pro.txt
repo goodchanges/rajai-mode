@@ -1,0 +1,95 @@
+practice | custom | apac.amazon.nova-pro-v1:0 | ap-southeast-2
+
+Run 1/3
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 1: caught 4/4, level correct 4/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16532, output tokens 973, estimated cost $0.017156 USD, $0.017156/run, $0.411748/hour at 240 checks/hour
+
+Run 2/3
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 2: caught 4/4, level correct 4/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16532, output tokens 1230, estimated cost $0.018020 USD, $0.018020/run, $0.432472/hour at 240 checks/hour
+
+Run 3/3
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     call     call     CAUGHT by quote | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     notify   CAUGHT by quote (downgraded by cooldown) | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   notify   notify   CAUGHT by quote | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 3: caught 4/4, level correct 4/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 10, input tokens 16532, output tokens 1227, estimated cost $0.018010 USD, $0.018010/run, $0.432230/hour at 240 checks/hour
+
+Total: caught 12/12, level correct 12/12, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 3, checks 30
+Bedrock calls 30, input tokens 49596, output tokens 3430, estimated cost $0.053185 USD, $0.017728/run, $0.425484/hour at 240 checks/hour
+PASS
+practice | auto | apac.amazon.nova-pro-v1:0 | ap-southeast-2
+
+Run 1/2
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     notify   notify   CAUGHT by quote (level mismatch) | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     call     CAUGHT by quote | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+task              141.79  141.79  notify   call     notify   CAUGHT by quote (level mismatch) (downgraded by cooldown) | Ayush, please take the payment bug. It's yours for this print.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+Run 1: caught 4/4, level correct 2/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 10
+Bedrock calls 11, input tokens 16135, output tokens 1443, estimated cost $0.018402 USD, $0.018402/run, $0.441645/hour at 240 checks/hour
+
+Run 2/2
+Moment             End s    At s  Expected AI       Stored   Result
+budget             70.41   70.41  notify   notify   notify   CAUGHT by quote | Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+update             94.91   94.91  call     notify   notify   CAUGHT by quote (level mismatch) | Ayush, can you give us some updates about your login page?
+deadline          123.79  127.79  call     call     call     CAUGHT by quote | We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+other_update       31.00       -  -        -        -        CLEAR
+soundalike         45.00       -  -        -        -        CLEAR
+task              141.79       -  notify   -        -        MISSED
+MISS task at check 141.79s | NoiseGate suppressed item 1.
+Transcript window
+[00:18] Speaker 1: Same here, it's freezing. I didn't want to leave the blanket.
+[00:23] Speaker 1: Okay, let's start. We have a few things to cover today. Priya, can you share your first update?
+[00:32] Speaker 1: Looks like Priya is not here. We'll come back to her later.
+[00:37] Speaker 1: Ayushman from Design sent new mock-ups last night. They look clean.
+[00:45] Speaker 1: The colors are better than last time. I will share the link in the group after the call.
+[00:51] Speaker 1: Before the main stuff, the testing server was slow yesterday.
+[00:56] Speaker 1: The DevOps team have fixed now. If anyone sees some issue, just directly contact.
+[01:03] Speaker 1: Before we go on, the client says the budget for the Phase 2 is now capped at 8 lakh.
+[01:10] Speaker 1: So no extra tools or paid services without asking first.
+[01:16] Speaker 1: Next, the client liked the demo last week. They want the dashboard to load faster on the phone.
+[01:26] Speaker 1: We will pick up this later. Ayush, can you give us some updates about your login page?
+[01:39] Speaker 1: Login page is almost done. Just the OTP screen is left.
+[01:44] Speaker 1: Okay, nice. Ping me when it's merged. Code reviews are piling up.
+[01:51] Speaker 1: Everyone, please review at least two pull requests today.
+[01:57] Speaker 1: We are moving to the launch from 30th to 23rd. So everything shifts a week earlier.
+[02:03] Speaker 1: I think it's tight. The client wants it before the holidays.
+>> [02:07] Speaker 1: QA will start testing from the Monday. Keep your branches clean and write proper commit messages.
+>> [02:14] Speaker 1: Ayush, please take the payment bug. It's yours for this print.
+Raw tool output
+{"decisions": [{"wake": true, "level": "notify", "rule": "auto: Notify me if a task is assigned to me or I am asked to take ownership", "reason": "Ayush has been directly assigned a task.", "quote": "Ayush, please take the payment bug. It's yours for this print."}]}
+NoiseGate item 1 | suppressed notify
+Run 2: caught 3/4, level correct 2/4, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 0, checks 10
+Bedrock calls 17, input tokens 16093, output tokens 1136, estimated cost $0.017335 USD, $0.017335/run, $0.416042/hour at 240 checks/hour
+
+Total: caught 7/8, level correct 4/8, false alarms 0, extras 0
+Level scored pre-gate, downgraded by cooldown 1, checks 20
+Bedrock calls 28, input tokens 32228, output tokens 2579, estimated cost $0.035737 USD, $0.017868/run, $0.428844/hour at 240 checks/hour
+FAIL

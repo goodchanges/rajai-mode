@@ -11,7 +11,7 @@ from app.config import Settings
 from app.engine.ai_check import WINDOW_SECONDS, AiChecker
 from app.engine.name_check import NameMatcher
 from app.engine.noise import NoiseGate
-from app.models import Alert, Meeting, TranscriptLine, utc_now
+from app.models import Alert, Meeting, TranscriptLine, WakeDecision, utc_now
 from app.sources.base import TranscriptSource
 from app.store.base import Store
 
@@ -65,6 +65,8 @@ class MeetingRunner:
         dispatcher: Dispatcher,
         settings: Settings,
         clock_fn: Callable[[], datetime] = utc_now,
+        *,
+        on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
     ) -> None:
         self.meeting = meeting
         self.source = source
@@ -75,6 +77,7 @@ class MeetingRunner:
         self._interval = settings.AI_CHECK_INTERVAL_S
         self._matcher = NameMatcher(meeting.display_name, meeting.nicknames)
         self._gate = NoiseGate(settings.CALL_COOLDOWN_S)
+        self._on_gate = on_gate
         self._window: deque[TranscriptLine] = deque()
         self._last_check_s = 0.0
         self._alerts: list[Alert] = []
@@ -182,7 +185,7 @@ class MeetingRunner:
         now_s = self._window[-1].end_s
         meeting = self.meeting
         user = await self.store.get_user(meeting.user_id)
-        decision = await self.ai_checker.check(
+        decisions = await self.ai_checker.check(
             display_name=meeting.display_name,
             nicknames=meeting.nicknames,
             rules=meeting.rules,
@@ -192,11 +195,18 @@ class MeetingRunner:
             recent_thumbs_down=user.recent_thumbs_down[-10:],
         )
         self._last_check_s = now_s
+        # Each admitted alert affects cooldown and deduplication for the next item.
+        for decision in decisions:
+            alert = await self._admit(decision, now_s)
+            if self._on_gate is not None:
+                self._on_gate(decision, alert)
+
+    async def _admit(self, decision: WakeDecision, now_s: float) -> Alert | None:
         admitted = self._gate.admit(decision, now_s, self._alerts)
         if admitted is None:
-            return
+            return None
         alert = Alert(
-            meeting_id=meeting.meeting_id,
+            meeting_id=self.meeting.meeting_id,
             at_s=now_s,
             level=admitted.level,
             rule=admitted.rule,
@@ -206,4 +216,7 @@ class MeetingRunner:
         await self.store.put_alert(alert)
         self._alerts.append(alert)
         if alert.level != "summary":
-            self._deliveries.append(asyncio.create_task(self.dispatcher.dispatch(meeting, alert)))
+            self._deliveries.append(
+                asyncio.create_task(self.dispatcher.dispatch(self.meeting, alert))
+            )
+        return alert
