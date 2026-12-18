@@ -1,0 +1,13 @@
+{
+  "name": "Rajai Mode",
+  "short_name": "Rajai Mode",
+  "start_url": "/settings",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090e1d",
+  "theme_color": "#090e1d",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

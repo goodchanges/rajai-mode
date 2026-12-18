@@ -1,1 +1,28 @@
 @import "tailwindcss";
+
+@theme {
+  --color-panel: #131a30;
+  --color-muted: #b2bcd6;
+  --color-accent: #b8adff;
+}
+
+body {
+  color-scheme: dark;
+  color: #f7f8ff;
+  background: radial-gradient(ellipse at 50% 36%, #1b2242, transparent 68%), #090e1d;
+}
+
+@layer components {
+  .action {
+    @apply flex min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-semibold leading-snug transition-colors enabled:cursor-pointer;
+  }
+
+  .primary {
+    @apply bg-accent text-[#161331] hover:bg-[#c9c1ff] active:bg-[#a79afa];
+  }
+}
+
+:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 4px;
+}
