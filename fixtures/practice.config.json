@@ -1,0 +1,10 @@
+{
+  "display_name": "Ayush",
+  "nicknames": ["Ayu"],
+  "rules": [
+    {"text": "Call me if anyone asks for my update", "level": "call"},
+    {"text": "Notify me if the client talks about budget", "level": "notify"},
+    {"text": "Call me if any deadline or launch date changes", "level": "call"},
+    {"text": "Notify me if a task is assigned to me", "level": "notify"}
+  ]
+}

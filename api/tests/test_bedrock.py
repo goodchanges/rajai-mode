@@ -136,3 +136,51 @@ async def test_deadline_covers_backoff(converse: Mock, monkeypatch: pytest.Monke
     with pytest.raises(TimeoutError):
         await invoke()
     converse.assert_called_once()
+
+
+async def test_usage_counts_attempts_and_tokens_across_fallback(
+    converse: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    converse.side_effect = [
+        error("ThrottlingException", "Busy"),
+        {
+            **response({"text": "No tool call"}),
+            "usage": {"inputTokens": 100, "outputTokens": 7, "totalTokens": 107},
+        },
+        {
+            **converse.return_value,
+            "usage": {"inputTokens": 110, "outputTokens": 11, "totalTokens": 121},
+        },
+    ]
+    with bedrock.track_usage() as usage:
+        assert await invoke() == {"wake": True}
+    assert usage == bedrock.Usage(calls=3, input_tokens=210, output_tokens=18)
+
+
+async def test_missing_usage_counts_only_calls(converse: Mock) -> None:
+    with bedrock.track_usage() as usage:
+        await invoke()
+    await invoke()
+    assert usage == bedrock.Usage(calls=1)
+
+
+async def test_usage_isolated_between_runs_and_restored_after_error(converse: Mock) -> None:
+    converse.return_value["usage"] = {"inputTokens": 17, "outputTokens": 3}
+
+    async def run(count: int) -> bedrock.Usage:
+        with bedrock.track_usage() as usage:
+            for _ in range(count):
+                await asyncio.create_task(invoke())
+        return usage
+
+    with bedrock.track_usage() as outer:
+        first, second = await asyncio.gather(run(1), run(2))
+        converse.side_effect = [error("AccessDeniedException", "Denied"), converse.return_value]
+        with pytest.raises(ClientError), bedrock.track_usage() as failed:
+            await invoke()
+        await invoke()
+    assert first == bedrock.Usage(calls=1, input_tokens=17, output_tokens=3)
+    assert second == bedrock.Usage(calls=2, input_tokens=34, output_tokens=6)
+    assert failed == bedrock.Usage(calls=1)
+    assert outer == first

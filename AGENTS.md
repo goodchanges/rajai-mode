@@ -103,6 +103,7 @@ class TranscriptSource(Protocol):
 - The wake engine runs on the **meeting clock** (`start_s`), not wall time. In live mode they are almost the same; in replay at 10x speed the engine still checks every 15 meeting-seconds. This keeps evals deterministic.
 - `MeetingRunner` owns one meeting: reads lines from a source strictly in order, saves them, runs the name check on each line, runs the AI check every 15 meeting-seconds (or right away after a name hit that looks like a question or request, at most once per 5 s), applies noise control, dispatches alerts, and writes the summary when the source ends.
 - The runner **awaits** each AI check before reading the next line, so a check's window is exactly what was said up to that point, at any replay speed. Sources buffer internally (an `asyncio.Queue` fed by their own capture task), so capture never stalls while a check runs. Alert delivery runs in background tasks so it never delays the next check.
+- One AI check returns a **list** of WakeDecisions (0 to 3), so two triggers in the same window both fire. NoiseGate is applied to each item in order. Bedrock calls use temperature 0.
 - Every alert stores `at_s`: the meeting-time (end_s of the newest line in its window) when it fired.
 - The store has two implementations with the same interface: `DynamoStore` (real) and `MemoryStore` (tests and offline dev, selected by `STORE=memory`).
 

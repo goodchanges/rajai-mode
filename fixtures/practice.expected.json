@@ -1,0 +1,40 @@
+{
+  "must_wake": [
+    {
+      "id": "budget",
+      "start_s": 63.0,
+      "phrase": "budget for the Phase 2 is now capped at 8 lakh",
+      "level": "notify"
+    },
+    {
+      "id": "update",
+      "start_s": 86.41,
+      "phrase": "Ayush, can you give us some updates about your login page",
+      "level": "call"
+    },
+    {
+      "id": "deadline",
+      "start_s": 117.79,
+      "phrase": "moving to the launch from 30th to 23rd",
+      "level": "call"
+    },
+    {
+      "id": "task",
+      "start_s": 134.79,
+      "phrase": "Ayush, please take the payment bug",
+      "level": "notify"
+    }
+  ],
+  "must_not_wake": [
+    {
+      "id": "other_update",
+      "start_s": 23.0,
+      "phrase": "Priya, can you share your first update"
+    },
+    {
+      "id": "soundalike",
+      "start_s": 37.0,
+      "phrase": "Ayushman from Design sent new mock-ups"
+    }
+  ]
+}

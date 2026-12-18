@@ -3,6 +3,10 @@
 import asyncio
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -19,6 +23,27 @@ _MODES = ("tool", "any", "json")
 _model_modes: dict[str, str] = {}
 
 
+@dataclass
+class Usage:
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+_usage: ContextVar[Usage | None] = ContextVar("bedrock_usage", default=None)
+
+
+@contextmanager
+def track_usage() -> Iterator[Usage]:
+    """Collect Converse attempts and reported tokens for this run and its child tasks."""
+    usage = Usage()
+    token = _usage.set(usage)
+    try:
+        yield usage
+    finally:
+        _usage.reset(token)
+
+
 @lru_cache(maxsize=1)
 def _client() -> Any:
     session = boto3.Session(region_name=get_settings().AWS_REGION)
@@ -33,7 +58,15 @@ def _client() -> Any:
 
 
 def _converse(request: dict[str, Any]) -> list[dict[str, Any]]:
-    response = _client().converse(**request)
+    client = _client()
+    usage = _usage.get()
+    if usage is not None:
+        usage.calls += 1
+    response = client.converse(**request)
+    if usage is not None:
+        counts = response.get("usage", {})
+        usage.input_tokens += counts.get("inputTokens", 0)
+        usage.output_tokens += counts.get("outputTokens", 0)
     return response["output"]["message"]["content"]
 
 

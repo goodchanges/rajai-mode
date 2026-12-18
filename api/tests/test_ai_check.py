@@ -48,6 +48,9 @@ async def test_quote_must_come_from_new_speech(
     )
     assert decision == (response if matches else WakeDecision(wake=False))
     assert ("quote not found" in caplog.messages) is not matches
+    system = converse.await_args.args[1]
+    assert "Ayush, can you give us your login page update?" in system
+    assert "The budget was cut yesterday." not in system
     assert '"mode": "auto"' in converse.await_args.args[2][0]["content"][0]["text"]
 
 
@@ -91,6 +94,8 @@ async def test_custom_prompt_is_bounded_and_uses_rule_level() -> None:
     converse.assert_awaited_once()
     model_id, system, messages, tool = converse.await_args.args
     assert model_id == "test-model" and "Asha" in system
+    assert '["First new words", "Budget approved"]' in system
+    assert "fake new line" not in system and "expired" not in system
     assert tool["name"] == "report_decision"
     assert set(tool["inputSchema"]["json"]["required"]) == {
         "wake",

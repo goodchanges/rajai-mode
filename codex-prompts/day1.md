@@ -338,6 +338,33 @@ If it's stuck below 4/4 after 6 tries, paste this in a new conversation:
 Read AGENTS.md and docs/eval-log.md. The wake engine still misses moments on the practice fixture. Run `python -m scripts.eval_wake practice --runs 3`, print the exact transcript window and the model's tool output for every missed or false moment, explain why each failed, and propose the single best change. Apply it, re-run, and log the result in docs/eval-log.md.
 ```
 
+### 1.7b If 1.7 stopped below 4/4
+
+```text
+Read AGENTS.md again: it changed. One AI check now returns a list of decisions, and Bedrock calls use temperature 0. Read docs/eval-log.md for the last six iterations.
+
+Three changes, then re-evaluate:
+
+1. Several wake-ups per check. Change the report_decision tool to report_decisions {decisions: [ {wake, level, rule, reason, quote} ], max 3 items, empty list when nothing matters}. Update the system prompt: "Report every new line that meets a rule, one decision per distinct moment; an empty list is the normal answer." AiChecker.check returns list[WakeDecision]; each item gets the quote validation. MeetingRunner passes each item through NoiseGate in order and stores/dispatches each admitted one. Update tests.
+
+2. Deterministic calls: make sure every Converse call sends inferenceConfig temperature 0 (and maxTokens big enough for 3 decisions). Check the current code and fix it if not.
+
+3. Honest level scoring in scripts/eval_wake.py: judge "level correct" on the level the AI decided BEFORE NoiseGate. Report NoiseGate changes separately as "downgraded by cooldown" (that's intended behaviour: the user was already woken). Keep the one-alert-per-moment assignment rule (quote first, then time).
+
+Then, before any further prompt tuning, print for every missed moment in the next eval: the exact transcript window sent, the raw tool output, and what NoiseGate did. Explain each miss in one line.
+
+Run the evals with both models and compare:
+- `python -m scripts.eval_wake practice --runs 3` and `--auto --runs 2` (Nova Lite, the default)
+- the same two commands with `--model apac.amazon.nova-pro-v1:0`
+Print a comparison table: model, mode, caught, level correct (pre-gate), false alarms, extras, cost per run, and the projected cost per hour of meeting (checks every 15 s).
+
+Pass bar: custom rules 4/4 caught with 0 false alarms on all 3 runs; auto mode catches update, deadline and task on both runs. Recommend the cheapest model that passes and set it as the default BEDROCK_FAST_MODEL_ID in config.py and .env.example (and tell me to update api/.env). If neither passes, make at most 3 more prompt changes, one at a time, logging each in docs/eval-log.md, then report.
+
+Run pytest and ruff at the end. Don't commit.
+```
+
+**Check:** the comparison table shows a model that passes the bar, and `docs/eval-log.md` explains every remaining miss.
+
 ---
 
 ## 1.8 Alerts: Polly voice and web push
