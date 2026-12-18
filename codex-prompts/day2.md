@@ -24,7 +24,7 @@ Read AGENTS.md and infra/template.yaml.
 
 Task: add the server and HTTPS front door to infra/template.yaml behind parameters, so day-1 resources are untouched.
 
-1. Parameters: DeployServer ("true"/"false", default "false"); InstanceType (default c7i.2xlarge: 8 vCPU / 16 GB, because speech-to-text runs on CPU; the account's vCPU quota is 16; if c7i isn't offered in ap-southeast-2, use m7i.2xlarge or t3.2xlarge); CloudFrontPrefixListId (String, default ""); ApiOriginDomain (String, default "").
+1. Parameters: DeployServer ("true"/"false", default "false"); InstanceType (default m7i-flex.large: 2 vCPU / 8 GB. The account is on the AWS Free plan, which only allows free-tier instance types; c7i/m7i 2xlarge were rejected); CloudFrontPrefixListId (String, default ""); ApiOriginDomain (String, default "").
 2. When DeployServer is "true":
    - Security group: NO port 22. Ingress only TCP 8000 from CloudFrontPrefixListId (SourcePrefixListId). All egress allowed.
    - EC2 instance: Ubuntu 24.04 amd64 AMI via the SSM public parameter /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id (use the {{resolve:ssm:...}} form or an AWS::SSM::Parameter::Value<AWS::EC2::Image::Id> parameter), the instance type parameter, the existing rajai-server-profile, a 60 GB gp3 root volume, IMDSv2 required with HttpPutResponseHopLimit 2 (so containers can get the instance role's credentials), tag Name=rajai-server. Login is through SSM Session Manager only (the role already has AmazonSSMManagedInstanceCore). No key pair.
@@ -94,19 +94,19 @@ Amazon Transcribe is blocked for this account and the GPU quota is 0, so live sp
 **You do first:** nothing.
 
 ```text
-Read AGENTS.md. vendor/vexa holds the Vexa source (git-ignored).
+Read AGENTS.md and deploy/ec2/RUNBOOK.md. vendor/vexa holds the Vexa source (git-ignored); make sure it is checked out at the same pinned v0.12.28 commit the RUNBOOK uses.
 
 Task: give Vexa a working speech-to-text service on our CPU-only server. Vexa sends audio to an OpenAI-compatible POST /v1/audio/transcriptions endpoint (TRANSCRIPTION_SERVICE_URL + TRANSCRIPTION_SERVICE_TOKEN in Vexa's .env).
 
 Step 1, research (report before building): in vendor/vexa find (a) exactly how Vexa calls the transcription service: which component makes the call, the URL it builds, the auth header, the multipart fields, the audio format and typical chunk length, the timeout, and which response fields it reads; quote file paths and line numbers; (b) whether deploy/transcription can run on CPU (device and compute-type settings, model choice, image size), and the exact commands to run it.
 
 Step 2, pick ONE path and say why:
-- Path A (preferred if it supports CPU): run Vexa's own deploy/transcription on CPU with a small English model (small.en or base.en, int8). Write the exact steps into deploy/ec2/RUNBOOK.md.
-- Path B: build stt-adapter/ (Python, FastAPI, faster-whisper on CPU, Dockerfile on python:3.12-slim with ffmpeg) answering POST /v1/audio/transcriptions in exactly the shape Vexa parses, checking the token the way Vexa sends it (env STT_TOKEN), model from env WHISPER_MODEL (default small.en), compute type int8, GET /health. Reuse the logic of api/app/stt.py where sensible. Tests: response shape, auth, a fake model. Add it to deploy/ec2/docker-compose.yml as service stt-adapter, network_mode host, port 18300, restart unless-stopped, plus stt-adapter/.env.example.
+- Path A (preferred if it supports CPU): run Vexa's own deploy/transcription on CPU with base.en, int8 (the server has only 2 vCPUs; small.en is too slow there). Write the exact steps into deploy/ec2/RUNBOOK.md.
+- Path B: build stt-adapter/ (Python, FastAPI, faster-whisper on CPU, Dockerfile on python:3.12-slim with ffmpeg) answering POST /v1/audio/transcriptions in exactly the shape Vexa parses, checking the token the way Vexa sends it (env STT_TOKEN), model from env WHISPER_MODEL (default base.en), compute type int8, GET /health. Reuse the logic of api/app/stt.py where sensible. Tests: response shape, auth, a fake model. Add it to deploy/ec2/docker-compose.yml as service stt-adapter, network_mode host, port 18300, restart unless-stopped, plus stt-adapter/.env.example.
 
-Step 3, benchmark locally: cut the practice recording into chunks of Vexa's typical length and time the transcription per chunk with small.en and base.en on CPU (with Path A, run the same faster-whisper settings directly). Report seconds per chunk and the text of the chunk with "login page". On an 8-vCPU server expect roughly 2x faster than a laptop; recommend the model that keeps a chunk under ~3 s on the server.
+Step 3, benchmark locally: cut the practice recording into chunks of Vexa's typical length and time the transcription per chunk with small.en and base.en on CPU (with Path A, run the same faster-whisper settings directly). Report seconds per chunk and the text of the chunk with "login page". The server is m7i-flex.large with only 2 vCPUs, likely slower than this laptop: limit faster-whisper to 2 CPU threads (cpu_threads=2) in the benchmark to imitate it, and recommend the model that keeps a chunk under ~3 s with 2 threads (expect base.en; if even base.en is too slow, try tiny.en and report the accuracy on names).
 
-Step 4: in deploy/ec2/RUNBOOK.md add the steps to start the chosen service, find the Docker network gateway address that the calling Vexa component can reach the host at (`docker network inspect <network> | jq '.[0].IPAM.Config'`), set TRANSCRIPTION_SERVICE_URL and TRANSCRIPTION_SERVICE_TOKEN in /opt/vexa/.env, restart Vexa, and prove reachability with `docker exec <that container> curl -s http://<address>:<port>/health` (or python/wget if curl is missing).
+Step 4: in deploy/ec2/RUNBOOK.md add the steps to start the chosen service, find the Docker network gateway address that the calling Vexa component can reach the host at (`docker network inspect <network> | jq '.[0].IPAM.Config'`), set TRANSCRIPTION_SERVICE_URL and TRANSCRIPTION_SERVICE_TOKEN in Vexa's .env (the path AGENTS.md now gives, under deploy/compose/), restart Vexa, and prove reachability with `docker exec <that container> curl -s http://<address>:<port>/health` (or python/wget if curl is missing).
 
 Run all tests. Report the research, the chosen path, the benchmark and anything you're unsure about.
 ```

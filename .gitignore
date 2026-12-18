@@ -30,3 +30,7 @@ Thumbs.db
 Desktop.ini
 ehthumbs.db
 $RECYCLE.BIN/
+
+# Local source checkouts and server-generated version record
+/vendor/
+/deploy/ec2/VEXA_VERSION

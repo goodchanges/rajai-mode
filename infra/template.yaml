@@ -1,11 +1,38 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Rajai Mode backend storage, scheduling and service roles in ap-southeast-2.
+Description: Rajai Mode backend storage, scheduling, service roles and optional API server in ap-southeast-2.
 
 Parameters:
   WebOrigins:
     Type: CommaDelimitedList
     Default: "http://localhost:3000"
     Description: Comma-separated web app origins allowed to access S3 with presigned requests.
+
+  DeployServer:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  InstanceType:
+    Type: String
+    Default: m7i-flex.large
+  CloudFrontPrefixListId:
+    Type: String
+    Default: ""
+    Description: Sydney ID of the CloudFront origin-facing managed prefix list.
+  ApiOriginDomain:
+    Type: String
+    Default: ""
+    Description: EC2 public DNS name after Elastic IP association, without scheme or port.
+
+Rules:
+  RequireCloudFrontPrefixList:
+    RuleCondition: !Equals [!Ref DeployServer, "true"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CloudFrontPrefixListId, ""]]
+        AssertDescription: Supply CloudFrontPrefixListId to enable the server.
+
+Conditions:
+  CreateServer: !Equals [!Ref DeployServer, "true"]
+  CreateDistribution: !Not [!Equals [!Ref ApiOriginDomain, ""]]
 
 Resources:
   MeetingsTable:
@@ -240,7 +267,82 @@ Resources:
       Roles:
         - !Ref ServerRole
 
-  # Day 2: add EC2 and CloudFront here behind the DeployServer parameter.
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: CreateServer
+    Properties:
+      GroupDescription: Rajai API from CloudFront only
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+      # Keep the default allow-all outbound rules on this new default-VPC group.
+
+  ServerInstance:
+    Type: AWS::EC2::Instance
+    Condition: CreateServer
+    Properties:
+      ImageId: "{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id}}"
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref ServerInstanceProfile
+      SecurityGroupIds:
+        - !GetAtt ServerSecurityGroup.GroupId
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          if [ ! -e /swapfile ]; then
+            dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+            chmod 600 /swapfile
+            mkswap /swapfile
+          fi
+          grep -q '^/swapfile[[:space:]]' /proc/swaps || swapon /swapfile
+          grep -q '^/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          swapon --show --bytes
+          grep '^/swapfile[[:space:]]' /etc/fstab
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 60
+            VolumeType: gp3
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: rajai-server
+
+  ServerAddress:
+    Type: AWS::EC2::EIP
+    Condition: CreateServer
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref ServerInstance
+
+  ApiDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: CreateDistribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: RajaiApi
+            DomainName: !Ref ApiOriginDomain
+            CustomOriginConfig:
+              OriginProtocolPolicy: http-only
+              HTTPPort: 8000
+              OriginReadTimeout: 60
+        DefaultCacheBehavior:
+          TargetOriginId: RajaiApi
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
 
 Outputs:
   MeetingsTableName:
@@ -261,3 +363,12 @@ Outputs:
     Value: !GetAtt SchedulerRole.Arn
   ServerInstanceProfileName:
     Value: !Ref ServerInstanceProfile
+  InstanceId:
+    Condition: CreateServer
+    Value: !Ref ServerInstance
+  ElasticIp:
+    Condition: CreateServer
+    Value: !Ref ServerAddress
+  ApiUrl:
+    Condition: CreateDistribution
+    Value: !Sub "https://${ApiDistribution.DomainName}"

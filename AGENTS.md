@@ -126,14 +126,14 @@ All listed in `api/.env.example`. Never read `os.environ` outside `config.py`.
 
 ## Vexa facts (checked 17 Dec 2026 against Vexa 0.12 docs; verify in the cloned repo)
 
-- Install: `git clone https://github.com/Vexa-ai/vexa.git && cd vexa && make all`. Needs Docker ≥ 26 and `make`. Ubuntu 24.04 is the target. Ports bind to 127.0.0.1: API gateway `18056`, admin API `18057`.
-- API key: `make -s provision-token ADMIN_TOKEN=<token from vexa/.env>` prints a `vxa_...` key. Header: `X-API-Key`.
+- Install: `git clone --branch v0.12.28 https://github.com/Vexa-ai/vexa.git && cd vexa && make all`. Run `make all` at the Vexa repo root. Its configuration is `deploy/compose/.env`. Needs Docker ≥ 26 and `make`. Ubuntu 24.04 is the target. Ports bind to 127.0.0.1: API gateway `18056`, admin API `18057`.
+- API key: from `vexa/deploy/compose/`, run `ADMIN_TOKEN="$(sed -n 's/^ADMIN_TOKEN=//p' .env)" make -s provision-token` to print a `vxa_...` key. Header: `X-API-Key`.
 - Send a bot: `POST /bots` with `meeting_url` (Vexa parses platform and id), optional `passcode` (exact spelling), `bot_name`, `language`, `automatic_leave.max_time_left_alone` (ms).
 - Transcript: poll `GET /transcripts/{platform}/{native_meeting_id}` → `segments[]` with `segment_id`, `speaker`, `text`, `start`, `end`, `completed`. Drafts have `completed: false`. There is no WebSocket stream today; poll every 2 s.
 - Stop: `DELETE /bots/{platform}/{native_meeting_id}`.
 - Meeting status values: `requested`, `joining`, `awaiting_admission`, `active`, `stopping`, `completed`, `failed` (and others).
-- Speech-to-text is a separate service: `TRANSCRIPTION_SERVICE_URL` + `TRANSCRIPTION_SERVICE_TOKEN` in Vexa's `.env`, pointing at any OpenAI-compatible `/v1/audio/transcriptions` endpoint. Without it `POST /bots` returns 503.
-- Our server is CPU-only (GPU quota is 0). Run Vexa's transcription on CPU with a small English model.
+- Speech-to-text is a separate service: `TRANSCRIPTION_SERVICE_URL` + `TRANSCRIPTION_SERVICE_TOKEN` in `vexa/deploy/compose/.env`, pointing at any OpenAI-compatible `/v1/audio/transcriptions` endpoint. Without it `POST /bots` returns 503.
+- Our server is CPU-only (GPU quota is 0) and small: m7i-flex.large, 2 vCPU / 8 GB, because the account is on the AWS Free plan (only free-tier instance types can launch). Live speech-to-text uses `base.en` int8; one bot at a time; add a 4 GB swap file. Run Vexa's transcription on CPU with a small English model.
 - Not supported: custom bot image or video tile, sending chat messages, speaking. Don't build features that need them.
 
 ## Style
