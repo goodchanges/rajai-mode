@@ -1,0 +1,253 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Rajai Mode backend storage, scheduling and service roles in ap-southeast-2.
+
+Parameters:
+  WebOrigins:
+    Type: CommaDelimitedList
+    Default: "http://localhost:3000"
+    Description: Comma-separated web app origins allowed to access S3 with presigned requests.
+
+Resources:
+  MeetingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    Properties:
+      TableName: rajai-meetings
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      AttributeDefinitions:
+        - AttributeName: meeting_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: meeting_id
+          KeyType: HASH
+
+  TranscriptTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    Properties:
+      TableName: rajai-transcript
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      AttributeDefinitions:
+        - AttributeName: meeting_id
+          AttributeType: S
+        - AttributeName: seq
+          AttributeType: N
+      KeySchema:
+        - AttributeName: meeting_id
+          KeyType: HASH
+        - AttributeName: seq
+          KeyType: RANGE
+
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    Properties:
+      TableName: rajai-alerts
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      AttributeDefinitions:
+        - AttributeName: meeting_id
+          AttributeType: S
+        - AttributeName: alert_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: meeting_id
+          KeyType: HASH
+        - AttributeName: alert_id
+          KeyType: RANGE
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    Properties:
+      TableName: rajai-users
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAudio
+            Status: Enabled
+            Prefix: audio/
+            ExpirationInDays: 14
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: !Ref WebOrigins
+            AllowedMethods: [GET, PUT, POST]
+            AllowedHeaders: ["*"]
+
+  SchedulerDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: rajai-scheduler-dlq
+      VisibilityTimeout: 60
+
+  SchedulerQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: rajai-scheduler
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt SchedulerDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: rajai-scheduler-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: SendToSchedulerQueue
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt SchedulerQueue.Arn
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: rajai-server-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: RajaiBackend
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: MeetingData
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:BatchWriteItem
+                Resource:
+                  - !GetAtt MeetingsTable.Arn
+                  - !GetAtt TranscriptTable.Arn
+                  - !GetAtt AlertsTable.Arn
+                  - !GetAtt UsersTable.Arn
+              - Sid: MediaObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${MediaBucket.Arn}/*"
+              - Sid: ListMedia
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt MediaBucket.Arn
+              # Converse and ConverseStream need access to the APAC profiles and routed models.
+              - Sid: BedrockInference
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: "*"
+              - Sid: Speech
+                Effect: Allow
+                Action:
+                  - transcribe:StartStreamTranscription
+                  - transcribe:StartStreamTranscriptionWebSocket
+                  - transcribe:StartTranscriptionJob
+                  - polly:SynthesizeSpeech
+                Resource: "*"
+              - Sid: ReadTranscriptionJobs
+                Effect: Allow
+                Action: transcribe:GetTranscriptionJob
+                Resource: !Sub "arn:${AWS::Partition}:transcribe:${AWS::Region}:${AWS::AccountId}:transcription-job/*"
+              - Sid: ConsumeSchedulerQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                  - sqs:ChangeMessageVisibility
+                Resource: !GetAtt SchedulerQueue.Arn
+              - Sid: ManageDefaultSchedules
+                Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:DeleteSchedule
+                  - scheduler:GetSchedule
+                Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/*"
+              - Sid: PassSchedulerRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt SchedulerRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: rajai-server-profile
+      Roles:
+        - !Ref ServerRole
+
+  # Day 2: add EC2 and CloudFront here behind the DeployServer parameter.
+
+Outputs:
+  MeetingsTableName:
+    Value: !Ref MeetingsTable
+  TranscriptTableName:
+    Value: !Ref TranscriptTable
+  AlertsTableName:
+    Value: !Ref AlertsTable
+  UsersTableName:
+    Value: !Ref UsersTable
+  BucketName:
+    Value: !Ref MediaBucket
+  QueueUrl:
+    Value: !Ref SchedulerQueue
+  QueueArn:
+    Value: !GetAtt SchedulerQueue.Arn
+  SchedulerRoleArn:
+    Value: !GetAtt SchedulerRole.Arn
+  ServerInstanceProfileName:
+    Value: !Ref ServerInstanceProfile

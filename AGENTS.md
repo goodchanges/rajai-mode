@@ -26,7 +26,7 @@ Hackathon: Winter Hacks (AWS). Deadline: midnight IST, Sunday 20 December 2026. 
 | Frontend | Next.js (App Router, TypeScript), Tailwind CSS, deployed on AWS Amplify Hosting |
 | Meeting bot | Vexa 0.12, self-hosted on one EC2 server with `make all` |
 | Speech-to-text | Amazon Transcribe streaming (replay mode, and live via `stt-adapter/`) |
-| AI | Amazon Bedrock Converse API. Fast check: `BEDROCK_FAST_MODEL_ID` (default `us.amazon.nova-lite-v1:0`). Summary: `BEDROCK_SUMMARY_MODEL_ID` (default `us.amazon.nova-pro-v1:0`). Model IDs come from env, never hard-coded elsewhere. |
+| AI | Amazon Bedrock Converse API. Fast check: `BEDROCK_FAST_MODEL_ID` (default `apac.amazon.nova-lite-v1:0`). Summary: `BEDROCK_SUMMARY_MODEL_ID` (default `apac.amazon.nova-pro-v1:0`). Model IDs come from env, never hard-coded elsewhere. |
 | Voice | Amazon Polly, neural voice `Kajal` (en-IN) |
 | Wake-up | Web push with a loud alarm and the Polly voice message. No phone calls: Amazon Connect is not used (the account can't enable it). |
 | Push | Web Push (VAPID) with a service worker |
@@ -34,7 +34,7 @@ Hackathon: Winter Hacks (AWS). Deadline: midnight IST, Sunday 20 December 2026. 
 | Storage | DynamoDB (on-demand) and one S3 bucket |
 | HTTPS for the API | CloudFront in front of the EC2 backend |
 | Infra as code | One CloudFormation template: `infra/template.yaml` |
-| AWS region | `us-east-1` for everything |
+| AWS region | `ap-southeast-2` (Sydney) for everything. The account's organization blocks every other region with a service control policy, including us-east-1. Bedrock uses the `apac.` cross-region inference profiles. |
 
 ## Repo layout
 

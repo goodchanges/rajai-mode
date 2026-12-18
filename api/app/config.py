@@ -13,7 +13,7 @@ class Settings(BaseSettings):
         env_file=API_DIR / ".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    AWS_REGION: str = "us-east-1"
+    AWS_REGION: str = "ap-southeast-2"
     STORE: Literal["memory", "dynamo"] = "memory"
     API_KEY: str = Field(default="", repr=False)
     TABLE_MEETINGS: str = "rajai-meetings"
@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     TABLE_USERS: str = "rajai-users"
     S3_BUCKET: str = ""
 
-    BEDROCK_FAST_MODEL_ID: str = "us.amazon.nova-lite-v1:0"
-    BEDROCK_SUMMARY_MODEL_ID: str = "us.amazon.nova-pro-v1:0"
+    BEDROCK_FAST_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
+    BEDROCK_SUMMARY_MODEL_ID: str = "apac.amazon.nova-pro-v1:0"
     TRANSCRIBE_LANGUAGE: str = "en-IN"
     POLLY_VOICE_ID: str = "Kajal"
 

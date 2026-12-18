@@ -31,10 +31,10 @@ winget install -e --id Gyan.FFmpeg
 
 Close and reopen the terminal, then check `aws --version`, `ffmpeg -version`, `node --version` (needs 20 or newer) and `py -3 --version` (3.12 or newer).
 
-**AWS account** (console, region **N. Virginia, us-east-1**, top right):
+**AWS account** (console, region **Asia Pacific (Sydney), ap-southeast-2**, top right; other regions are blocked for this account):
 
 1. Billing → Budgets → create a cost budget with alerts at $50 and $150.
-2. IAM → Users → create a user `rajai-dev`, attach `AdministratorAccess` (hackathon only; delete the user after judging). Create an access key for "Command Line Interface". Then run `aws configure` and enter the key, secret, region `us-east-1`, output `json`. Check with `aws sts get-caller-identity`.
+2. IAM → Users → create a user `rajai-dev`, attach `AdministratorAccess` (hackathon only; delete the user after judging). Create an access key for "Command Line Interface". Then run `aws configure` and enter the key, secret, region `ap-southeast-2`, output `json`. Check with `aws sts get-caller-identity`.
 3. Bedrock → Playgrounds → Chat: pick **Amazon Nova Lite**, send "hello". If it asks you to enable model access, enable Nova Lite and Nova Pro. Repeat with **Nova Pro**.
 
 **Record the practice meeting** (10 minutes, Google Meet, you and a friend, record with the Meet recorder or OBS). Speak clearly, in English. Use this script; improvise small talk between the marked lines, but say the marked lines **exactly**. Replace "Ayush" with your own first name everywhere if it differs, and keep it the same in prompt 1.7.
@@ -68,7 +68,7 @@ Do this:
 2. Backend in api/:
    - requirements.txt with pinned-compatible versions (use `~=`) for: fastapi, uvicorn[standard], pydantic, pydantic-settings, boto3, amazon-transcribe, rapidfuzz, jellyfish, pywebpush, httpx, python-dotenv.
    - requirements-dev.txt: -r requirements.txt, pytest, pytest-asyncio, moto[dynamodb,s3,sqs,scheduler], ruff.
-   - app/config.py: a Settings class (pydantic-settings) with every env var listed in AGENTS.md, sensible defaults for local dev (STORE=memory, AWS_REGION=us-east-1, BEDROCK_FAST_MODEL_ID=us.amazon.nova-lite-v1:0, BEDROCK_SUMMARY_MODEL_ID=us.amazon.nova-pro-v1:0, TRANSCRIBE_LANGUAGE=en-IN, POLLY_VOICE_ID=Kajal, VEXA_API_URL=http://127.0.0.1:18056, JOIN_EARLY_SECONDS=60, AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300, WEB_BASE_URL=http://localhost:3000). Loads api/.env if present. A cached get_settings() function.
+   - app/config.py: a Settings class (pydantic-settings) with every env var listed in AGENTS.md, sensible defaults for local dev (STORE=memory, AWS_REGION=ap-southeast-2, BEDROCK_FAST_MODEL_ID=apac.amazon.nova-lite-v1:0, BEDROCK_SUMMARY_MODEL_ID=apac.amazon.nova-pro-v1:0, TRANSCRIBE_LANGUAGE=en-IN, POLLY_VOICE_ID=Kajal, VEXA_API_URL=http://127.0.0.1:18056, JOIN_EARLY_SECONDS=60, AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300, WEB_BASE_URL=http://localhost:3000). Loads api/.env if present. A cached get_settings() function.
    - app/models.py with the models from AGENTS.md "Core interfaces" plus a Meeting model matching the rajai-meetings columns, an Alert model, and a User model.
    - app/main.py: create_app() factory, GET /health returning {"ok": true}. An API-key dependency: every route except /health requires header X-API-Key equal to settings.API_KEY; if API_KEY is empty, allow all requests but log a warning once at startup.
    - Empty packages (with __init__.py) for store, sources, engine, alerts.
@@ -97,7 +97,7 @@ Then actually run: create the venv, install requirements-dev.txt, run `pytest` a
 ```text
 Read AGENTS.md.
 
-Task: write infra/template.yaml, a single CloudFormation template for the Rajai Mode backend in us-east-1, and deploy it.
+Task: write infra/template.yaml, a single CloudFormation template for the Rajai Mode backend in ap-southeast-2, and deploy it.
 
 Resources:
 1. DynamoDB tables, PAY_PER_REQUEST, names from AGENTS.md "Data": rajai-meetings (HASH meeting_id S), rajai-transcript (HASH meeting_id S, RANGE seq N), rajai-alerts (HASH meeting_id S, RANGE alert_id S), rajai-users (HASH user_id S). Point-in-time recovery off. DeletionPolicy Delete (it's a hackathon).
@@ -115,7 +115,7 @@ And infra/README.md with the exact deploy and delete commands for PowerShell.
 
 Then run:
 - `aws cloudformation validate-template --template-body file://infra/template.yaml`
-- `aws cloudformation deploy --template-file infra/template.yaml --stack-name rajai-mode --capabilities CAPABILITY_NAMED_IAM --region us-east-1`
+- `aws cloudformation deploy --template-file infra/template.yaml --stack-name rajai-mode --capabilities CAPABILITY_NAMED_IAM --region ap-southeast-2`
 If the deploy fails, read the stack events (`aws cloudformation describe-stack-events --stack-name rajai-mode --max-items 20`), fix the template and retry. If AWS credentials are missing, stop and tell me.
 Finally run outputs_to_env.py and show me its output.
 ```

@@ -34,7 +34,7 @@ Task: add the server and HTTPS front door to infra/template.yaml behind paramete
 5. Write infra/deploy-server.ps1 that does the whole sequence:
    a. Look up the prefix list ID: `aws ec2 describe-managed-prefix-lists --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing --query "PrefixLists[0].PrefixListId" --output text`.
    b. Deploy with DeployServer=true and that prefix list ID. To be safe, pass EVERY parameter explicitly in --parameter-overrides, reading WebOrigins (and any other existing value) from the current stack with `aws cloudformation describe-stacks`, so nothing silently resets.
-   c. Read the instance's PublicDnsName with `aws ec2 describe-instances` (after the EIP is associated it must be the ec2-<eip>.compute-1.amazonaws.com name; check that it contains the EIP with dashes).
+   c. Read the instance's PublicDnsName with `aws ec2 describe-instances` (after the EIP is associated it must be the ec2-<eip-with-dashes>.ap-southeast-2.compute.amazonaws.com name; check that it contains the EIP with dashes).
    d. Deploy again with ApiOriginDomain set to that name.
    e. Print InstanceId, ElasticIp and ApiUrl.
 6. Write infra/server-stop.ps1 and infra/server-start.ps1 (aws ec2 stop-instances / start-instances on the stack's InstanceId, then wait for the state). Elastic IP keeps the address and DNS name across stops.
