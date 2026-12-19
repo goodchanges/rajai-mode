@@ -26,6 +26,15 @@ const statuses = {
   cancelled: ["Cancelled", "bg-slate-300/10 text-slate-300"],
 };
 
+export type Summary = {
+  tldr: string;
+  tasks_for_you: { task: string; due: string | null }[];
+  questions_for_you: { question: string; asked_by: string | null }[];
+  deadlines: { what: string; when: string }[];
+  decisions: string[];
+  highlights: string[];
+};
+
 export type Meeting = {
   meeting_id: string;
   display_name: string;
@@ -39,7 +48,9 @@ export type Meeting = {
   selfie_url?: string;
   source_kind: "live" | "replay_transcript" | "replay_audio";
   error: string | null;
-  summary?: { tldr: string } | null;
+  replay_name: string | null;
+  summary?: Summary | null;
+  summary_error: string | null;
 };
 
 export function StatusChip({ meeting }: { meeting: Meeting }) {

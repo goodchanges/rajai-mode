@@ -1,6 +1,12 @@
 import Image from "next/image";
 
 const icons = {
+  wave: "M3 10v4m4.5-9v14M12 3v18m4.5-14v10M21 10v4",
+  note: "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5",
+  check: "m4 12 5 5 11-11",
+  question: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 1 1 5 2.2c-1.4 1-2 1.3-2 2.8m0 3h.01",
+  phone: "M7 3H4a1 1 0 0 0-1 1c0 9 8 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a18 18 0 0 1-7-7l2-2z",
+  replay: "M3 4v6h6M3 10a9 9 0 1 1 1 7",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18m-9 3v5m-2.5-2.5h5",
   settings: "M9 5 10 2h4l1 3 2 1 3-.5 2 3.5-2 2v2l2 2-2 3.5-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5L2 15l2-2v-2L2 9l2-3.5 3 .5Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z",

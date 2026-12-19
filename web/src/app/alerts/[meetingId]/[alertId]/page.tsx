@@ -5,7 +5,8 @@ type Props = PageProps<"/alerts/[meetingId]/[alertId]">;
 
 async function MeetingAlert({ params }: Props) {
   const { meetingId, alertId } = await params;
-  const path = `/api/backend/meetings/${encodeURIComponent(meetingId)}/alerts/${encodeURIComponent(alertId)}`;
+  // Next already encodes page params, including the colons in timestamp IDs.
+  const path = `/api/backend/meetings/${meetingId}/alerts/${alertId}`;
   return <AlertView key={path} path={path} />;
 }
 
