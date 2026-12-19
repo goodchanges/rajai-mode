@@ -175,6 +175,26 @@ class DynamoStore:
             ConsistentRead=True,
         )
 
+    def _count_alerts(self, meeting_id: str) -> int:
+        # Only counts cross the network, including when a meeting spans multiple pages.
+        table = self._table(self._settings.TABLE_ALERTS)
+        options: dict[str, Any] = {}
+        total = 0
+        while True:
+            page = table.query(
+                KeyConditionExpression=Key("meeting_id").eq(meeting_id),
+                Select="COUNT",
+                ConsistentRead=True,
+                **options,
+            )
+            total += page["Count"]
+            if not page.get("LastEvaluatedKey"):
+                return total
+            options["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    async def count_alerts(self, meeting_id: str) -> int:
+        return await asyncio.to_thread(self._count_alerts, meeting_id)
+
     async def update_alert(self, meeting_id: str, alert_id: str, **fields: object) -> Alert | None:
         key = {"meeting_id": meeting_id, "alert_id": alert_id}
         return await asyncio.to_thread(

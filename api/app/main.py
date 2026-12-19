@@ -11,13 +11,24 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import JsonValue
 
+from app import selfies
 from app.alerts import polly
 from app.alerts.dispatcher import AlertDispatcher
 from app.config import get_settings
 from app.engine.ai_check import AiChecker
 from app.engine.runner import MeetingRunner, get_runner, live_runner_active, stop_all_runners
 from app.models import Alert, Meeting, Rule, TranscriptLine, User, utc_now
-from app.schemas import AlertDetail, FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
+from app.schemas import (
+    AlertDetail,
+    DashboardMeeting,
+    FeedbackInput,
+    MeetingDetail,
+    MeetingInput,
+    PushEndpoint,
+    PushSubscription,
+    SelfieInput,
+    SelfieUpload,
+)
 from app.sources.base import TranscriptSource
 from app.sources.transcript_file import TranscriptFileSource
 from app.sources.vexa_live import VexaLiveSource
@@ -91,6 +102,15 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
     async def public_config() -> dict[str, str]:
         return {"vapid_public_key": settings.VAPID_PUBLIC_KEY}
 
+    @app.post("/uploads/selfie")
+    async def upload_selfie(body: SelfieInput, response: Response) -> SelfieUpload:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return await asyncio.to_thread(selfies.create_upload, settings, body)
+        except selfies.SIGNING_ERRORS as exc:
+            logger.warning("Could not prepare photo upload (%s)", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Photo upload is unavailable") from None
+
     @app.post("/meetings", status_code=201)
     async def create_meeting(body: MeetingInput, store: StoreDep) -> Meeting:
         rules = [Rule(id=uuid4().hex, text=rule.text, level=rule.level) for rule in body.rules]
@@ -102,12 +122,25 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
         return await store.create_meeting(meeting)
 
     @app.get("/meetings")
-    async def list_meetings(store: StoreDep) -> list[Meeting]:
-        return await store.list_meetings("demo")
+    async def list_meetings(store: StoreDep, response: Response) -> list[DashboardMeeting]:
+        response.headers["Cache-Control"] = "no-store"
+
+        async def item(meeting: Meeting) -> DashboardMeeting:
+            return DashboardMeeting(
+                **meeting.model_dump(),
+                alert_count=await store.count_alerts(meeting.meeting_id),
+                selfie_url=await selfies.photo_url(settings, meeting.selfie_key),
+            )
+
+        meetings = await store.list_meetings("demo")
+        return await asyncio.gather(*(item(meeting) for meeting in meetings))
 
     @app.get("/meetings/{meeting_id}")
-    async def get_meeting(meeting: MeetingDep) -> Meeting:
-        return meeting
+    async def get_meeting(meeting: MeetingDep, response: Response) -> MeetingDetail:
+        response.headers["Cache-Control"] = "no-store"
+        return MeetingDetail(
+            **meeting.model_dump(), selfie_url=await selfies.photo_url(settings, meeting.selfie_key)
+        )
 
     def launch(meeting: Meeting, source: TranscriptSource, store: Store) -> MeetingRunner:
         runner = MeetingRunner(
@@ -271,6 +304,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             meeting_url=meeting.meeting_url,
             display_name=meeting.display_name,
             audio_url=audio_url,
+            selfie_url=await selfies.photo_url(settings, meeting.selfie_key),
         )
 
     @app.post("/meetings/{meeting_id}/alerts/{alert_id}/feedback")

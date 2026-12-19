@@ -1,7 +1,7 @@
 {
   "name": "Rajai Mode",
   "short_name": "Rajai Mode",
-  "start_url": "/settings",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#090e1d",

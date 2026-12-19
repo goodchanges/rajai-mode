@@ -11,8 +11,10 @@ async function MeetingAlert({ params }: Props) {
 
 export default function AlertPage(props: Props) {
   return (
-    <Suspense fallback={<p className="p-8 text-center text-muted">Loading alert…</p>}>
-      <MeetingAlert {...props} />
-    </Suspense>
+    <section className="compact-panel">
+      <Suspense fallback={<p className="p-8 text-center text-muted">Loading alert…</p>}>
+        <MeetingAlert {...props} />
+      </Suspense>
+    </section>
   );
 }

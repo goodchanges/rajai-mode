@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from app.models import Alert, Level, utc_now
+from app.models import Alert, Level, Meeting, utc_now
 
 
 def https_host(value: str) -> str:
@@ -35,6 +35,20 @@ class RuleInput(BaseModel):
         return text
 
 
+class SelfieInput(BaseModel):
+    content_type: Literal["image/jpeg", "image/png", "image/webp"]
+
+
+class SelfieUpload(BaseModel):
+    url: str
+    fields: dict[str, str]
+    key: str
+
+
+def valid_selfie_key(key: str) -> bool:
+    return re.fullmatch(r"selfies/demo/[A-Za-z0-9][A-Za-z0-9_.-]*", key) is not None
+
+
 class MeetingInput(BaseModel):
     meeting_url: str | None = None
     passcode: str | None = Field(default=None, repr=False)
@@ -44,6 +58,14 @@ class MeetingInput(BaseModel):
     start_at: AwareDatetime | None = None
     source_kind: Literal["live", "replay_transcript"] = "live"
     replay_name: str | None = None
+    selfie_key: str | None = Field(default=None, max_length=1024)
+
+    @field_validator("selfie_key")
+    @classmethod
+    def check_selfie_key(cls, key: str | None) -> str | None:
+        if key is not None and not valid_selfie_key(key):
+            raise ValueError("Use a photo uploaded for this user")
+        return key
 
     @field_validator("display_name")
     @classmethod
@@ -84,10 +106,19 @@ class MeetingInput(BaseModel):
         return self
 
 
+class MeetingDetail(Meeting):
+    selfie_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class DashboardMeeting(MeetingDetail):
+    alert_count: int
+
+
 class AlertDetail(Alert):
     meeting_url: str | None
     display_name: str
     audio_url: str | None
+    selfie_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FeedbackInput(BaseModel):

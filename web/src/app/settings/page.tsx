@@ -93,7 +93,7 @@ export default function Settings() {
   };
 
   return (
-    <>
+    <section className="compact-panel">
       <div aria-hidden="true" className="aspect-[12/5] bg-[url(/night.svg)] bg-cover" />
       <div className="px-6 pb-8 pt-3 text-center sm:px-10 sm:pb-10">
         <h1 className="text-[2rem] font-semibold leading-tight tracking-tight sm:text-4xl">
@@ -121,6 +121,6 @@ export default function Settings() {
           On iPhone, add this site to your Home Screen first, then open it from there.
         </p>
       </div>
-    </>
+    </section>
   );
 }

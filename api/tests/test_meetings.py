@@ -1,10 +1,16 @@
-from collections.abc import AsyncIterator
+import base64
+import json
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from moto import mock_aws
 
+from app import selfies
 from app.config import get_settings
 from app.main import create_app
 from app.models import Alert, Meeting, TranscriptLine
@@ -46,6 +52,7 @@ async def test_only_config_and_health_are_public(client: AsyncClient) -> None:
     assert (await client.get("/public-config")).json() == {"vapid_public_key": "test-public-key"}
     assert (await client.get("/health")).status_code == 200
     for method, path in [
+        ("POST", "/uploads/selfie"),
         ("POST", "/meetings"),
         ("GET", "/meetings"),
         ("GET", "/meetings/m"),
@@ -58,6 +65,104 @@ async def test_only_config_and_health_are_public(client: AsyncClient) -> None:
     ]:
         response = await client.request(method, path)
         assert response.status_code == 401, (method, path)
+
+
+@pytest.fixture
+def media_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "S3_BUCKET", "rajai-test-media")
+    selfies._s3.cache_clear()
+    with mock_aws():
+        try:
+            yield settings.S3_BUCKET
+        finally:
+            selfies._s3.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "content_type, extension", [("image/jpeg", "jpg"), ("image/png", "png"), ("image/webp", "webp")]
+)
+async def test_selfie_policy(
+    client: AsyncClient, media_bucket: str, content_type: str, extension: str
+) -> None:
+    response = await client.post("/uploads/selfie", json={"content_type": content_type})
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    upload = response.json()
+    assert set(upload) == {"url", "fields", "key"}
+    assert urlsplit(upload["url"]).hostname == f"{media_bucket}.s3.ap-southeast-2.amazonaws.com"
+    key, fields = upload["key"], upload["fields"]
+    assert key.startswith("selfies/demo/") and key.endswith(f".{extension}")
+    assert UUID(key.split("/")[-1].split(".")[0]).version == 4
+    assert fields["key"] == key and fields["Content-Type"] == content_type
+    conditions = json.loads(base64.b64decode(fields["policy"]))["conditions"]
+    assert {"bucket": media_bucket} in conditions and {"key": key} in conditions
+    assert {"Content-Type": content_type} in conditions
+    assert ["content-length-range", 1, 5 * 1024 * 1024] in conditions
+
+
+@pytest.mark.parametrize("content_type", ["image/svg+xml", "image/gif", "text/plain", "image/jpg"])
+async def test_selfie_rejects_unsupported_type(client: AsyncClient, content_type: str) -> None:
+    response = await client.post("/uploads/selfie", json={"content_type": content_type})
+    assert response.status_code == 422
+
+
+async def test_selfie_urls_and_dashboard_count(
+    client: AsyncClient, store: MemoryStore, media_bucket: str
+) -> None:
+    post = await client.post("/uploads/selfie", json={"content_type": "image/webp"})
+    key = post.json()["key"]
+    created = await client.post(
+        "/meetings",
+        json={
+            "display_name": "Sam",
+            "meeting_url": "https://teams.live.com/meet/12345",
+            "selfie_key": key,
+            "selfie_url": "https://other.invalid/",
+        },
+    )
+    assert created.status_code == 201 and created.json()["selfie_key"] == key
+    meeting_id = created.json()["meeting_id"]
+    alert = Alert(
+        meeting_id=meeting_id, level="call", rule="Update", reason="Help", quote="Sam?", at_s=1
+    )
+    await store.put_alert(alert)
+    await store.put_alert(alert.model_copy(update={"meeting_id": "other"}))
+    path = f"/meetings/{meeting_id}"
+    dashboard = await client.get("/meetings")
+    assert dashboard.json()[0]["alert_count"] == 1
+    assert "quote" not in dashboard.json()[0]
+    for response in [
+        dashboard,
+        await client.get(path),
+        await client.get(f"{path}/alerts/{alert.alert_id}"),
+    ]:
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        data = response.json()[0] if response is dashboard else response.json()
+        url = urlsplit(data["selfie_url"])
+        assert url.hostname == f"{media_bucket}.s3.ap-southeast-2.amazonaws.com"
+        assert url.scheme == "https" and url.path == f"/{key}"
+        query = parse_qs(url.query)
+        assert query["X-Amz-Expires"] == ["3600"] and query["X-Amz-Signature"]
+    saved = await store.get_meeting(meeting_id)
+    assert saved and saved.selfie_key == key and "selfie_url" not in saved.model_dump()
+
+
+async def test_signing_failure_keeps_meeting_available(
+    client: AsyncClient,
+    store: MemoryStore,
+    media_bucket: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(selfies, "_s3", Mock(side_effect=RuntimeError("private provider details")))
+    response = await client.post("/uploads/selfie", json={"content_type": "image/png"})
+    assert response.status_code == 503
+    await store.create_meeting(
+        Meeting(meeting_id="m", display_name="Sam", selfie_key="selfies/demo/a.png")
+    )
+    detail = await client.get("/meetings/m")
+    assert detail.status_code == 200 and detail.json().get("selfie_url") is None
+    assert "private provider details" not in caplog.text + response.text + detail.text
 
 
 async def test_create_and_read_server_owned_fields(client: AsyncClient) -> None:
@@ -128,6 +233,10 @@ async def test_live_hosts(client: AsyncClient, host: str) -> None:
 @pytest.mark.parametrize(
     "invalid",
     [
+        {"selfie_key": "selfies/other/file.png"},
+        {"selfie_key": "selfies/demo/"},
+        {"selfie_key": "selfies/demo/../other/file.png"},
+        {"selfie_key": "alerts/m/a.mp3"},
         {"display_name": ""},
         {"display_name": "x" * 41},
         {"rules": [{"text": "Wake me", "level": "notify"}] * 11},

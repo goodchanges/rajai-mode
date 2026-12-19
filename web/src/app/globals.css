@@ -9,10 +9,72 @@
 body {
   color-scheme: dark;
   color: #f7f8ff;
-  background: radial-gradient(ellipse at 50% 36%, #1b2242, transparent 68%), #090e1d;
+  background: radial-gradient(ellipse at 50% 0, #151c38, transparent 72%), #090e1d;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
 }
 
 @layer components {
+  .shell {
+    width: min(1080px, 100% - 2rem);
+    margin-inline: auto;
+  }
+
+  .compact-panel {
+    @apply mx-auto w-full max-w-[30rem] overflow-hidden rounded-[28px] border border-white/10 bg-panel shadow-2xl shadow-black/25 sm:mt-8;
+  }
+
+  .panel {
+    @apply min-w-0 rounded-[22px] border border-white/10 bg-panel p-5 sm:p-7;
+  }
+
+  .heading {
+    @apply text-[2rem] leading-tight font-semibold tracking-tight sm:text-[2.5rem];
+  }
+
+  .section-title {
+    @apply flex items-center gap-2.5 text-xl font-semibold tracking-tight;
+  }
+
+  .section-title svg {
+    @apply text-accent;
+  }
+
+  .btn {
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-3 text-[0.95rem] leading-snug font-semibold transition-colors disabled:cursor-wait disabled:opacity-60;
+  }
+
+  .secondary {
+    @apply border border-white/15 bg-white/5 text-white hover:bg-white/10;
+  }
+
+  .field {
+    @apply block text-[0.9375rem] font-medium;
+  }
+
+  .control {
+    @apply block min-h-12 w-full min-w-0 rounded-xl border border-[#37405d] bg-[#0c1225] px-3.5 py-3 text-base leading-snug text-white transition-colors placeholder:text-[#8792b3] hover:border-[#5e688c] focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none aria-invalid:border-rose-300;
+  }
+
+  .note {
+    @apply text-sm leading-relaxed text-muted;
+  }
+
+  .issue {
+    @apply mt-2 text-sm leading-snug text-rose-200;
+  }
+
+  .landscape {
+    background: linear-gradient(90deg, #181e40 4%, #181e40e0 23%, transparent 65%),
+                url(/horizon.svg) right center / auto 100% no-repeat, #181e40;
+  }
+
+  @media (max-width: 640px) {
+    .landscape {
+      background: linear-gradient(180deg, transparent 104px, #151b36e6 194px, #151b36 218px),
+                  url(/horizon.svg) 84% top / auto 218px no-repeat, #151b36;
+    }
+  }
+
   .action {
     @apply flex min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-semibold leading-snug transition-colors enabled:cursor-pointer;
   }
@@ -23,6 +85,6 @@ body {
 }
 
 :focus-visible {
-  outline: 3px solid white;
+  outline: 2px solid white;
   outline-offset: 4px;
 }

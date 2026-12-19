@@ -53,6 +53,9 @@ class MemoryStore:
         alerts = self._alerts.get(meeting_id, {})
         return [deepcopy(alerts[key]) for key in sorted(alerts)]
 
+    async def count_alerts(self, meeting_id: str) -> int:
+        return len(self._alerts.get(meeting_id, {}))
+
     async def update_alert(self, meeting_id: str, alert_id: str, **fields: object) -> Alert | None:
         alert = self._alerts.get(meeting_id, {}).get(alert_id)
         if alert is None:

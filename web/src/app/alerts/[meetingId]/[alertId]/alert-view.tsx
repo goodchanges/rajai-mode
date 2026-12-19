@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import VoicePlayer from "./voice-player";
+import { SelfieCard } from "../../../ui";
 
 type MeetingAlert = {
   level: "call" | "notify" | "summary";
@@ -11,6 +12,8 @@ type MeetingAlert = {
   created_at: string;
   meeting_url: string | null;
   audio_url: string | null;
+  display_name: string;
+  selfie_url?: string | null;
 };
 
 function meetingTime(seconds: number) {
@@ -68,6 +71,9 @@ export default function AlertView({ path }: { path: string }) {
         </span>
         <time dateTime={alert.created_at} className="text-muted">{time}</time>
       </div>
+      {alert.selfie_url && (
+        <div className="mt-5"><SelfieCard name={alert.display_name} url={alert.selfie_url} /></div>
+      )}
       <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-[42px]">You&apos;re needed</h1>
       <p className="mt-3 text-lg leading-relaxed wrap-anywhere">{alert.reason}</p>
       <figure className="my-6 rounded-r-2xl border-l-[3px] border-accent bg-white/5 p-5">
