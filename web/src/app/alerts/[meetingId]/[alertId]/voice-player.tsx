@@ -145,7 +145,7 @@ export default function VoicePlayer({ url, urgent, reason, quote, ref }: Props) 
       <button
         type="button"
         onClick={playing ? stop : playFromTap}
-        className={`action ${playing ? "bg-rose-200 text-rose-950" : "bg-white/10 hover:bg-white/15"}`}
+        className={`action ${playing ? "bg-madder text-white hover:bg-[#9c2b24]" : "secondary"}`}
       >
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
           {playing ? <rect x="3" y="3" width="14" height="14" rx="2" /> :
@@ -157,7 +157,7 @@ export default function VoicePlayer({ url, urgent, reason, quote, ref }: Props) 
         <TapToPlay reason={reason} quote={quote} onPlay={playFromTap} onStop={stop} />
       )}
       {error && (
-        <p role="alert" className="text-center text-sm text-rose-200">
+        <p role="alert" className="text-center text-sm text-danger">
           Couldn’t play the message. Reload the page to get a fresh audio link.
         </p>
       )}

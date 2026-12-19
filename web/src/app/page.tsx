@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Quilt, RiseText } from "./art";
 import { type Meeting, MeetingTitle, StatusChip } from "./meeting";
 import { Icon, SelfieCard } from "./ui";
 
@@ -42,17 +43,20 @@ export default function Dashboard() {
   const empty = rows?.length === 0;
   return (
     <>
-      <section className="landscape flex min-h-[300px] flex-col items-start justify-end gap-5 overflow-hidden rounded-3xl border border-white/10 p-6 pt-44 sm:min-h-[250px] sm:justify-center sm:px-12 sm:py-10">
-        <div>
-          <h1 className="heading">{empty ? "No meetings yet" : "Your meetings"}</h1>
-          <p className="mt-2 max-w-[23rem] text-pretty leading-relaxed text-[#d0d6ef]">
-            {empty ? "Send an AI notetaker to listen in and wake you when you’re needed."
+      <section className="grid items-center gap-2 overflow-hidden rounded-[20px] bg-cotton px-6 pt-8 pb-2 sm:px-10 md:grid-cols-[1.05fr_1fr] md:gap-6 md:py-10">
+        <div className="relative z-10">
+          <h1 className="font-serif text-[2.6rem] leading-[1.05] tracking-[-0.015em] text-ink sm:text-[3.25rem]">
+            <RiseText text={empty ? "Stay under the rajai." : "Your meetings"} />
+          </h1>
+          <p className="rise mt-4 max-w-[26rem] text-pretty text-[1.05rem] leading-relaxed text-muted" style={{ "--i": 4 } as CSSProperties}>
+            {empty ? "Send an honest AI notetaker to your call. It listens, and wakes you only when you’re needed."
               : "Follow live meetings and catch up on what you missed."}
           </p>
+          <Link href="/new" className="rise btn primary mt-6" style={{ "--i": 5 } as CSSProperties}>
+            <Icon name="plus" /> {empty ? "Send your first notetaker" : "New meeting"}
+          </Link>
         </div>
-        <Link href="/new" className="btn primary">
-          <Icon name="plus" /> {empty ? "Schedule your first meeting" : "New meeting"}
-        </Link>
+        <Quilt className="-mx-4 mt-2 md:mx-0 md:mt-0" />
       </section>
       {failed && (
         <div role="alert" className="panel mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -62,15 +66,15 @@ export default function Dashboard() {
       )}
       {!rows && !failed && <p className="mt-8 text-muted" role="status">Loading meetings…</p>}
       {rows && !empty && (
-        <section className="mt-8">
-          <h2 className="mb-4 flex items-center gap-2.5 text-lg font-semibold">
-            All meetings <span className="text-sm font-medium text-muted">({rows.length})</span>
+        <section className="mt-10">
+          <h2 className="mb-4 flex items-baseline gap-2.5 font-serif text-2xl">
+            All meetings <span className="font-sans text-sm font-medium text-muted">{rows.length}</span>
           </h2>
           <ul className="grid gap-3">
             {rows.map((meeting) => (
               <li key={meeting.meeting_id}>
                 <Link href={"/meetings/" + encodeURIComponent(meeting.meeting_id)}
-                  className="group grid items-center gap-4 rounded-[20px] border border-white/10 bg-panel p-5 transition-colors hover:border-accent/50 hover:bg-[#1a2240] lg:grid-cols-[1fr_auto] lg:px-6">
+                  className="group grid items-center gap-4 rounded-[20px] border border-transparent bg-panel p-5 transition-colors hover:border-accent/30 lg:grid-cols-[1fr_auto] lg:px-6">
                   <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <MeetingTitle meeting={meeting} />
                     {meeting.selfie_url && (
@@ -85,7 +89,7 @@ export default function Dashboard() {
                       <Icon name="bell" size={17} />
                       {meeting.alert_count} {meeting.alert_count === 1 ? "alert" : "alerts"}
                     </span>
-                    <span className="text-muted group-hover:text-accent"><Icon name="right" size={18} /></span>
+                    <span className="text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent"><Icon name="right" size={18} /></span>
                   </div>
                 </Link>
               </li>

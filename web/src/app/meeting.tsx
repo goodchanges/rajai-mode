@@ -17,13 +17,13 @@ export function platformFor(link: string): keyof typeof platforms | null {
 }
 
 const statuses = {
-  scheduled: ["Scheduled", "bg-blue-400/10 text-blue-200"],
-  joining: ["Joining", "bg-amber-300/10 text-amber-200"],
-  waiting: ["Waiting to be admitted", "bg-amber-300/10 text-amber-200"],
-  live: ["Live", "bg-emerald-400/10 text-emerald-300"],
-  ended: ["Ended", "bg-slate-300/10 text-slate-300"],
-  failed: ["Failed", "bg-rose-300/10 text-rose-200"],
-  cancelled: ["Cancelled", "bg-slate-300/10 text-slate-300"],
+  scheduled: ["Scheduled", "border border-accent/40 text-accent"],
+  joining: ["Joining", "border border-accent/40 text-accent"],
+  waiting: ["Waiting to be admitted", "border border-accent text-accent"],
+  live: ["Live", "bg-turmeric/25 text-live"],
+  ended: ["Ended", "bg-wash text-fg/60"],
+  failed: ["Failed", "bg-madder/12 text-danger"],
+  cancelled: ["Cancelled", "bg-wash text-fg/60"],
 };
 
 export type Summary = {
@@ -58,7 +58,7 @@ export function StatusChip({ meeting }: { meeting: Meeting }) {
   const [label, color] = statuses[waiting ? "waiting" : meeting.status];
   return (
     <span className={"inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium " + color}>
-      <span className="size-1.5 rounded-full bg-current" />
+      <span className={"size-1.5 rounded-full " + (meeting.status === "live" ? "bg-turmeric motion-safe:animate-pulse" : "bg-current")} />
       {label}
     </span>
   );
@@ -70,11 +70,11 @@ export function MeetingTitle({ meeting }: { meeting: Meeting }) {
   const replay = meeting.source_kind !== "live";
   return (
     <div className="flex min-w-0 items-center gap-3.5">
-      <div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent/10 text-accent">
+      <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
         <Icon name="video" size={23} />
       </div>
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">
+        <h2 className="font-serif text-lg">
           {platform ? platforms[platform] : "Meeting"}{replay && " · Replay"}
         </h2>
         <time className="text-sm text-muted" dateTime={date}>

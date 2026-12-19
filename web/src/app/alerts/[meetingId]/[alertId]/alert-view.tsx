@@ -123,22 +123,22 @@ export default function AlertView({ path, meetingPath }: { path: string; meeting
   return (
     <article className="p-5 pt-3 sm:p-7 sm:pt-5">
       <div className="flex items-center justify-between gap-2 text-sm font-medium">
-        <span className={`flex items-center gap-2 ${urgent ? "text-amber-200" : "text-accent"}`}>
+        <span className={`flex items-center gap-2 ${urgent ? "text-danger" : "text-accent"}`}>
           <Icon name={urgent ? "phone" : "bell"} size={17} />
           {urgent ? "Urgent alert" : "Meeting alert"}
         </span>
-        <Link className="flex min-h-11 items-center gap-1 text-muted hover:text-white"
+        <Link className="flex min-h-11 items-center gap-1 text-muted hover:text-ink"
           href={"/meetings/" + encodeURIComponent(alert.meeting_id)}>
           View meeting <Icon name="right" size={16} />
         </Link>
       </div>
-      <h1 className="mt-2 text-[2rem] leading-tight font-semibold tracking-tight sm:text-4xl">You&apos;re needed</h1>
+      <h1 className="mt-2 font-serif text-[2.25rem] leading-tight sm:text-[2.5rem]">You&apos;re needed</h1>
       <p className="note mt-1">
         Alert from your AI notetaker in {source}, <time dateTime={alert.created_at}>{time}</time>
       </p>
-      <p className="mt-4 text-lg leading-snug wrap-anywhere">{alert.reason}</p>
-      <figure className="mt-4 mb-5 rounded-r-2xl border-l-[3px] border-accent bg-white/5 px-4 py-3">
-        <blockquote className="leading-relaxed wrap-anywhere">“{alert.quote}”</blockquote>
+      <p className="mt-4 text-lg leading-snug font-medium wrap-anywhere">{alert.reason}</p>
+      <figure className={"mt-4 mb-5 rounded-r-xl border-l-[3px] bg-wash px-4 py-3 " + (urgent ? "border-madder" : "border-indigo")}>
+        <blockquote className="font-serif leading-relaxed wrap-anywhere">“{alert.quote}”</blockquote>
         <figcaption className="mt-2 text-sm text-muted">
           {meetingTime(alert.at_s)} into the meeting
         </figcaption>

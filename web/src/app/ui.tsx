@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { Tilt } from "./art";
 
 const icons = {
   wave: "M3 10v4m4.5-9v14M12 3v18m4.5-14v10M21 10v4",
@@ -36,12 +37,14 @@ export function Icon({ name, size = 20 }: { name: keyof typeof icons; size?: num
 
 export function SelfieCard({ name, url }: { name: string; url: string }) {
   return (
-    <figure className="relative aspect-[1.8] w-full overflow-hidden rounded-2xl bg-[#0a0e20]">
-      <Image unoptimized fill src={url} alt={name + "’s photo"} referrerPolicy="no-referrer"
-        className="object-cover object-[center_35%]" />
-      <figcaption className="absolute inset-x-0 bottom-0 bg-[#090d1f]/85 px-3 py-2 text-center text-xs leading-relaxed wrap-anywhere text-white">
-        {name}&apos;s AI notetaker · away, will be alerted if needed
-      </figcaption>
-    </figure>
+    <Tilt className="rounded-[20px]">
+      <figure className="relative aspect-[1.8] w-full overflow-hidden rounded-[20px] bg-night shadow-[0_18px_40px_-22px_#26346b]">
+        <Image unoptimized fill src={url} alt={name + "’s photo"} referrerPolicy="no-referrer"
+          className="object-cover object-[center_35%]" />
+        <figcaption className="absolute inset-x-0 bottom-0 bg-night/85 px-3 py-2 text-center text-xs leading-relaxed wrap-anywhere text-cotton backdrop-blur-sm">
+          {name}&apos;s AI notetaker · away, will be alerted if needed
+        </figcaption>
+      </figure>
+    </Tilt>
   );
 }

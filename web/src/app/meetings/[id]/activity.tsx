@@ -15,13 +15,13 @@ function Speech({ lines }: { lines: Line[] | null }) {
     return <p className="note p-5">{lines ? "No speech recorded." : "Loading transcript…"}</p>;
   }
   return (
-    <ol className="divide-y divide-white/[0.07] px-4 sm:px-6">
+    <ol className="divide-y divide-line/70 px-4 sm:px-6">
       {lines.map((line) => (
-        <li key={line.seq} className="flex items-baseline gap-3 py-4 sm:gap-5">
+        <li key={line.seq} className="line-in flex items-baseline gap-3 py-4 sm:gap-5">
           <span className="shrink-0 text-[13px] tabular-nums text-muted">{elapsed(line.start_s)}</span>
           <div className="min-w-0 wrap-anywhere">
             <p className="text-sm font-semibold text-accent">{line.speaker}</p>
-            <p className="mt-1 leading-relaxed text-slate-100">{line.text}</p>
+            <p className="mt-1 leading-relaxed text-fg">{line.text}</p>
           </div>
         </li>
       ))}
@@ -40,7 +40,7 @@ export function Transcript({ lines }: { lines: Line[] | null }) {
 
   return (
     <section className="panel flex flex-col overflow-hidden p-0 sm:p-0">
-      <div className="flex min-h-16 items-center justify-between gap-2 border-b border-white/10 px-4 sm:px-6">
+      <div className="flex min-h-16 items-center justify-between gap-2 border-b border-line px-4 sm:px-6">
         <h2 className="section-title"><Icon name="wave" size={23} />Transcript</h2>
         {!following && (
           <button className="flex min-h-11 cursor-pointer items-center gap-1 text-sm font-semibold text-accent"
@@ -68,7 +68,7 @@ export function FullTranscript({ lines }: { lines: Line[] | null }) {
         Full transcript
         <span className="ml-auto text-muted transition-transform group-open:rotate-90"><Icon name="right" /></span>
       </summary>
-      <div className="max-h-[65svh] overflow-y-auto border-t border-white/10 [scrollbar-width:thin]" tabIndex={0}>
+      <div className="max-h-[65svh] overflow-y-auto border-t border-line [scrollbar-width:thin]" tabIndex={0}>
         <Speech lines={lines} />
       </div>
     </details>
@@ -76,9 +76,9 @@ export function FullTranscript({ lines }: { lines: Line[] | null }) {
 }
 
 const levels = {
-  call: ["Call", "bg-amber-300/10 text-amber-200", "phone"],
-  notify: ["Notify", "bg-sky-300/10 text-sky-200", "bell"],
-  summary: ["Summary", "bg-accent/10 text-accent", "note"],
+  call: ["Call", "bg-madder/12 text-danger", "phone"],
+  notify: ["Notify", "bg-accent/10 text-accent", "bell"],
+  summary: ["Summary", "bg-wash text-muted", "note"],
 } as const;
 
 function AlertCard({ alert, id, isNew }: { alert: Alert; id: string; isNew: boolean }) {
@@ -93,8 +93,9 @@ function AlertCard({ alert, id, isNew }: { alert: Alert; id: string; isNew: bool
   return (
     <li>
       <Link href={"/alerts/" + encodeURIComponent(id) + "/" + encodeURIComponent(alert.alert_id)}
-        className={"block rounded-2xl border p-4 wrap-anywhere transition-colors hover:border-accent " +
-          (highlight ? "border-accent bg-accent/15" : "border-white/10 bg-[#0e152b]")}>
+        className={"block rounded-xl border border-l-[3px] p-4 wrap-anywhere transition-colors hover:border-accent " +
+          (alert.level === "call" ? "border-l-madder " : "border-l-indigo ") +
+          (highlight ? "line-in border-accent bg-accent/10" : "border-transparent bg-wash")}>
         <div className="mb-3 flex items-center gap-2">
           <span className={"inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-semibold " + color}>
             <Icon name={icon} size={15} />{label}
@@ -104,7 +105,7 @@ function AlertCard({ alert, id, isNew }: { alert: Alert; id: string; isNew: bool
           <Icon name="right" size={16} />
         </div>
         <p className="font-medium leading-snug">{alert.reason}</p>
-        <blockquote className="mt-2 border-l-2 border-accent/45 pl-3 text-sm leading-relaxed text-muted">
+        <blockquote className="mt-2 font-serif text-[0.95rem] leading-relaxed text-muted">
           “{alert.quote}”
         </blockquote>
       </Link>
@@ -129,9 +130,9 @@ function AlertList({ id, alerts }: { id: string; alerts: Alert[] }) {
 export function Alerts({ id, alerts, live }: { id: string; alerts: Alert[] | null; live: boolean }) {
   return (
     <aside className="panel overflow-hidden p-0 sm:p-0">
-      <h2 className="section-title min-h-16 border-b border-white/10 px-5">
+      <h2 className="section-title min-h-16 border-b border-line px-5">
         <Icon name="bell" size={22} />Alerts
-        {alerts && <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-sm tabular-nums text-muted">{alerts.length}</span>}
+        {alerts && <span className="rounded-full bg-wash px-2.5 py-0.5 font-sans text-sm tabular-nums text-muted">{alerts.length}</span>}
       </h2>
       <div className={live ? panelHeight + " overflow-y-auto [overflow-anchor:none] [scrollbar-width:thin]" : undefined}>
         {alerts && <AlertList id={id} alerts={alerts} />}

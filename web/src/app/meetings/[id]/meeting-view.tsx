@@ -20,7 +20,7 @@ function Header({ meeting }: { meeting: Meeting }) {
   return (
     <div className="min-w-0 grow">
       <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="mr-1 text-3xl font-semibold tracking-tight wrap-anywhere sm:text-4xl">
+        <h1 className="mr-1 font-serif text-[2.25rem] leading-tight wrap-anywhere sm:text-[2.5rem]">
           {title[0].toUpperCase() + title.slice(1)}
         </h1>
         <StatusChip meeting={meeting} />
@@ -91,7 +91,7 @@ export default function MeetingView({ id }: { id: string }) {
   }
 
   const connection = reconnecting && (
-    <p role="status" className="mb-4 rounded-xl border border-amber-200/20 bg-amber-200/10 px-4 py-2 text-sm text-amber-200">
+    <p role="status" className="mb-4 rounded-xl border border-turmeric/40 bg-turmeric/15 px-4 py-2 text-sm text-live">
       Reconnecting…
     </p>
   );
@@ -121,14 +121,14 @@ export default function MeetingView({ id }: { id: string }) {
               </button>
             )}
             <button className="btn secondary grow" disabled={!!busy} onClick={() => act("stop")}>
-              <span aria-hidden className="size-2.5 rounded-xs bg-rose-300" />
+              <span aria-hidden className="size-2.5 rounded-xs bg-madder" />
               {busy === "stop" ? "Stopping…" : "Stop notetaker"}
             </button>
           </div>
         )}
       </header>
       {error && error !== meeting.error && error !== summary_error && (
-        <p role="alert" className="mb-4 text-rose-200">{error}</p>
+        <p role="alert" className="mb-4 text-danger">{error}</p>
       )}
       {status === "joining" && (
         <div className="panel flex items-center gap-4" role="status">
@@ -139,7 +139,7 @@ export default function MeetingView({ id }: { id: string }) {
       )}
       {status === "failed" && (
         <section className="panel space-y-4">
-          <p role="alert" className="wrap-anywhere text-rose-200">{failureReason(meeting.error)}</p>
+          <p role="alert" className="wrap-anywhere text-danger">{failureReason(meeting.error)}</p>
           <button className="btn primary" disabled={!!busy} onClick={() => act("start")}>
             {busy === "start" ? "Trying again…" : "Try again"}
           </button>

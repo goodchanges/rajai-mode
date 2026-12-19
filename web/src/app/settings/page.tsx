@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PrintBand } from "../art";
 
 const labels = {
   checking: "Checking this device…",
@@ -94,9 +95,18 @@ export default function Settings() {
 
   return (
     <section className="compact-panel">
-      <div aria-hidden="true" className="aspect-[12/5] bg-[url(/night.svg)] bg-cover" />
+      <div aria-hidden="true" className="night relative grid aspect-[12/5] place-items-center overflow-hidden bg-night">
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+          <div className="breathe size-40 rounded-full bg-[radial-gradient(circle,#c3cbf555,transparent_70%)]" />
+        </div>
+        <svg width="56" height="56" viewBox="0 0 36 36" className="relative">
+          <path d="M17 3A15 15 0 1 0 33 21 13 13 0 0 1 17 3Z" fill="#c3cbf5" />
+          <circle cx="27" cy="9" r="2.6" fill="#e2a72e" />
+        </svg>
+        <PrintBand className="absolute inset-x-0 bottom-0" opacity={0.18} />
+      </div>
       <div className="px-6 pb-8 pt-3 text-center sm:px-10 sm:pb-10">
-        <h1 className="text-[2rem] font-semibold leading-tight tracking-tight sm:text-4xl">
+        <h1 className="mt-3 font-serif text-[2rem] leading-tight sm:text-4xl">
           Meeting alerts
         </h1>
         <p role="status" className="mt-3 text-balance leading-relaxed text-muted">
@@ -106,8 +116,8 @@ export default function Settings() {
           type="button"
           disabled={!actionable}
           onClick={enable}
-          className={`action mt-7 ${active ? "bg-emerald-300/10 text-emerald-200" :
-            actionable ? "primary" : "bg-white/10 text-muted"}`}
+          className={`action mt-7 ${active ? "bg-good/10 text-good" :
+            actionable ? "primary" : "bg-wash text-muted"}`}
         >
           <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"
             stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -117,7 +127,7 @@ export default function Settings() {
           </svg>
           {labels[status]}
         </button>
-        <p className="mx-auto mt-5 max-w-xs text-pretty text-sm leading-relaxed text-[#a1adca]">
+        <p className="mx-auto mt-5 max-w-xs text-pretty text-sm leading-relaxed text-muted">
           On iPhone, add this site to your Home Screen first, then open it from there.
         </p>
       </div>

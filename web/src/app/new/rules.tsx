@@ -47,7 +47,7 @@ export default function WakeRules({ rules, errors, onChange }: Props) {
               </select>
               {levelError && <p className="issue" role="alert">{levelError}</p>}
             </div>
-            <button type="button" className="grid size-12 cursor-pointer place-items-center rounded-xl text-muted hover:bg-rose-300/10 hover:text-rose-200"
+            <button type="button" className="grid size-12 cursor-pointer place-items-center rounded-xl text-muted transition-colors hover:bg-madder/10 hover:text-danger"
               aria-label={"Remove rule " + (i + 1)} onClick={() => onChange(rules.filter((_, j) => j !== i))}>
               <Icon name="close" />
             </button>
@@ -55,14 +55,15 @@ export default function WakeRules({ rules, errors, onChange }: Props) {
         );
       })}
       {errors.rules && <p role="alert" className="issue">{errors.rules}</p>}
-      <button type="button" className="mt-3 flex min-h-11 cursor-pointer items-center gap-1.5 font-semibold text-accent hover:text-white disabled:cursor-default disabled:opacity-50"
+      <button type="button" className="mt-3 flex min-h-11 cursor-pointer items-center gap-1.5 font-semibold text-accent hover:text-ink disabled:cursor-default disabled:opacity-50"
         disabled={full} onClick={() => onChange([...rules, { text: "", level: "call" }])}>
         <Icon name="plus" size={18} /> Add rule
       </button>
-      <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-5">
+      <p className="note mt-4 border-t border-dashed border-line pt-5">Try one of these, or write your own.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
         {examples.map((example) => (
           <button key={example.text} type="button" disabled={full}
-            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-2xl border border-[#3a4264] bg-[#1b2340] px-3 py-2 text-left text-sm leading-snug text-[#d4dafa] transition-colors hover:border-accent hover:text-white disabled:cursor-default disabled:opacity-50"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-wash px-3 py-2 text-left text-sm leading-snug text-fg transition-[border-color,transform] duration-150 hover:border-accent active:scale-[0.97] disabled:cursor-default disabled:opacity-50 motion-reduce:active:scale-100"
             onClick={() => onChange([...rules, example])}>
             <Icon name="plus" size={16} />{example.text}
           </button>

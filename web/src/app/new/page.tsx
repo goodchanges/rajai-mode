@@ -90,7 +90,8 @@ export default function NewMeeting() {
 
   return (
     <>
-      <h1 className="heading mb-6">New meeting</h1>
+      <h1 className="heading mb-2">New meeting</h1>
+      <p className="mb-7 max-w-xl text-muted">Paste the link, tell it what matters in your own words, and go back to sleep.</p>
       <form onSubmit={submit} noValidate>
         <fieldset disabled={!!busy} className="flex min-w-0 flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-6">
           <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
@@ -127,7 +128,7 @@ export default function NewMeeting() {
                   </div>
                 </div>
               </div>
-              <h2 className="section-title mt-6 mb-5 border-t border-white/10 pt-6"><Icon name="person" size={22} /> Your details</h2>
+              <h2 className="section-title mt-7 mb-5 border-t border-dashed border-line pt-7"><Icon name="person" size={22} /> Your details</h2>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label className="field" htmlFor="display_name">Your name</label>
@@ -159,7 +160,7 @@ export default function NewMeeting() {
             }} />
             <div className="order-4">
               <button type="submit" disabled={!!busy} className="action primary">
-                {busy || "Join now"}{!busy && <Icon name="arrow" />}
+                {busy || "Join now"}
               </button>
               <Issue message={errors.form} />
             </div>

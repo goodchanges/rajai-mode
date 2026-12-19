@@ -43,12 +43,12 @@ export default function Photo({ name, error, onChange }: Props) {
           <SelfieCard url={preview} name={name || "Your name"} />
           <div className="mt-3 flex gap-2">
             <button type="button" className="btn secondary grow" onClick={() => input.current?.click()}>Change photo</button>
-            <button type="button" className="btn px-3 text-muted hover:text-white" onClick={() => choose(null)}>Remove</button>
+            <button type="button" className="btn px-3 text-muted hover:text-ink" onClick={() => choose(null)}>Remove</button>
           </div>
         </>
       ) : (
         <button type="button" onClick={() => input.current?.click()}
-          className="flex aspect-[1.8] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-accent/45 bg-accent/5 px-2 py-4 hover:bg-accent/10">
+          className="flex aspect-[1.8] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed border-accent/45 bg-wash px-2 py-4 transition-colors hover:bg-accent/10">
           <span className="mb-1 grid size-12 place-items-center rounded-full bg-accent/15 text-accent">
             <Icon name="upload" size={23} />
           </span>

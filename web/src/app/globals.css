@@ -1,16 +1,64 @@
 @import "tailwindcss";
 
+/*
+  Rajai Mode theme. The palette comes from a Jaipuri block-print rajai (quilt):
+  indigo dye, madder red and turmeric on fog and cotton. Day screens are light and
+  calm; night screens (bedside, alerts) switch the same tokens to deep indigo by
+  adding the `night` class, so the interface "goes to sleep".
+*/
 @theme {
-  --color-panel: #131a30;
-  --color-muted: #b2bcd6;
-  --color-accent: #b8adff;
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: var(--font-young-serif), ui-serif, Georgia, serif;
+
+  /* Fixed palette */
+  --color-night: #141b33;
+  --color-indigo: #26346b;
+  --color-fog: #dde3ea;
+  --color-cotton: #f7f8fa;
+  --color-ink: #1a1f2e;
+  --color-madder: #b5332a;
+  --color-turmeric: #e2a72e;
+
+  /* Semantic tokens (day values; `.night` overrides them) */
+  --color-bg: #dde3ea;
+  --color-fg: #1a1f2e;
+  --color-panel: #f7f8fa;
+  --color-muted: #535b70;
+  --color-accent: #26346b;
+  --color-on-accent: #f7f8fa;
+  --color-line: #c8d0da;
+  --color-wash: #e9edf2;
+  --color-danger: #a8302a;
+  --color-live: #7a5300;
+  --color-good: #1f6b4a;
+}
+
+.night {
+  --color-bg: #141b33;
+  --color-fg: #eef1f7;
+  --color-panel: #1c2546;
+  --color-muted: #a9b3cc;
+  --color-accent: #c3cbf5;
+  --color-on-accent: #141b33;
+  --color-line: #303c66;
+  --color-wash: #222c52;
+  --color-danger: #f3a39a;
+  --color-live: #f0c467;
+  --color-good: #8fd6b4;
+  color-scheme: dark;
+  color: var(--color-fg);
+}
+
+html {
+  background: var(--color-bg);
 }
 
 body {
-  color-scheme: dark;
-  color: #f7f8ff;
-  background: radial-gradient(ellipse at 50% 0, #151c38, transparent 72%), #090e1d;
-  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  color-scheme: light;
+  color: var(--color-fg);
+  background: var(--color-bg);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01";
 }
 
 @layer components {
@@ -20,19 +68,19 @@ body {
   }
 
   .compact-panel {
-    @apply mx-auto w-full max-w-[30rem] overflow-hidden rounded-[28px] border border-white/10 bg-panel shadow-2xl shadow-black/25 sm:mt-8;
+    @apply mx-auto w-full max-w-[30rem] overflow-hidden rounded-[20px] bg-panel sm:mt-8;
   }
 
   .panel {
-    @apply min-w-0 rounded-[22px] border border-white/10 bg-panel p-5 sm:p-7;
+    @apply min-w-0 rounded-[20px] bg-panel p-5 sm:p-7;
   }
 
   .heading {
-    @apply text-[2rem] leading-tight font-semibold tracking-tight sm:text-[2.5rem];
+    @apply font-serif text-[2.25rem] leading-[1.1] tracking-[-0.01em] text-balance sm:text-[2.5rem];
   }
 
   .section-title {
-    @apply flex items-center gap-2.5 text-xl font-semibold tracking-tight;
+    @apply flex items-center gap-2.5 font-serif text-xl leading-snug;
   }
 
   .section-title svg {
@@ -40,19 +88,23 @@ body {
   }
 
   .btn {
-    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-3 text-[0.95rem] leading-snug font-semibold transition-colors disabled:cursor-wait disabled:opacity-60;
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-3 text-[0.95rem] leading-snug font-semibold transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 motion-reduce:active:scale-100;
   }
 
   .secondary {
-    @apply border border-white/15 bg-white/5 text-white hover:bg-white/10;
+    @apply border border-line bg-wash text-fg hover:border-accent/50;
   }
 
   .field {
-    @apply block text-[0.9375rem] font-medium;
+    @apply block text-[0.9375rem] font-semibold;
   }
 
   .control {
-    @apply block min-h-12 w-full min-w-0 rounded-xl border border-[#37405d] bg-[#0c1225] px-3.5 py-3 text-base leading-snug text-white transition-colors placeholder:text-[#8792b3] hover:border-[#5e688c] focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none aria-invalid:border-rose-300;
+    @apply block min-h-12 w-full min-w-0 rounded-xl border border-line bg-cotton px-3.5 py-3 text-base leading-snug text-ink transition-colors placeholder:text-[#6b7285] hover:border-[#9aa5b5] focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none aria-invalid:border-danger;
+  }
+
+  .night .control {
+    @apply bg-night text-fg placeholder:text-muted hover:border-[#4a5687];
   }
 
   .note {
@@ -60,31 +112,166 @@ body {
   }
 
   .issue {
-    @apply mt-2 text-sm leading-snug text-rose-200;
-  }
-
-  .landscape {
-    background: linear-gradient(90deg, #181e40 4%, #181e40e0 23%, transparent 65%),
-                url(/horizon.svg) right center / auto 100% no-repeat, #181e40;
-  }
-
-  @media (max-width: 640px) {
-    .landscape {
-      background: linear-gradient(180deg, transparent 104px, #151b36e6 194px, #151b36 218px),
-                  url(/horizon.svg) 84% top / auto 218px no-repeat, #151b36;
-    }
+    @apply mt-2 text-sm leading-snug text-danger;
   }
 
   .action {
-    @apply flex min-h-14 w-full items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-semibold leading-snug transition-colors enabled:cursor-pointer;
+    @apply flex min-h-14 w-full items-center justify-center gap-2.5 rounded-xl px-4 py-3 text-base font-semibold leading-snug transition-[background-color,color,transform] duration-150 enabled:cursor-pointer active:scale-[0.98] motion-reduce:active:scale-100;
   }
 
   .primary {
-    @apply bg-accent text-[#161331] hover:bg-[#c9c1ff] active:bg-[#a79afa];
+    @apply bg-accent text-on-accent hover:bg-[#1d2856];
+  }
+
+  .night .primary {
+    @apply hover:bg-[#d6dcfa];
+  }
+
+  /* A stitched rule, like the quilting line on a rajai. */
+  .stitch {
+    background-image: linear-gradient(90deg, var(--color-line) 55%, transparent 0);
+    background-size: 10px 1px;
+    background-repeat: repeat-x;
+    background-position: left bottom;
+  }
+
+  .tilt {
+    transform: perspective(800px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transform-style: preserve-3d;
+  }
+
+  .tilt[data-active] {
+    transition-duration: 0.12s;
+  }
+}
+
+/* Motion: one orchestrated entrance, plus motion that answers state changes. */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(0.6em); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes line-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes lights-out {
+  from { background-color: var(--color-fog); }
+  to { background-color: var(--color-night); }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes breathe {
+  0%, 100% { opacity: 0.4; transform: scale(0.92); }
+  50% { opacity: 0.75; transform: scale(1.06); }
+}
+
+@keyframes drift {
+  from { transform: translateX(-8%); }
+  to { transform: translateX(8%); }
+}
+
+@keyframes ring {
+  from { opacity: 0.7; transform: scale(1); }
+  to { opacity: 0; transform: scale(4.2); }
+}
+
+@keyframes quilt-in {
+  from { opacity: 0; transform: rotateX(62deg) rotateZ(-10deg) translateY(40px); }
+  to { opacity: 1; transform: rotateX(52deg) rotateZ(-8deg) translateY(0); }
+}
+
+.rise {
+  animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+.line-in {
+  animation: line-in 0.2s ease-out both;
+}
+
+.stagger > * {
+  animation: line-in 0.35s ease-out both;
+}
+
+.stagger > *:nth-child(2) { animation-delay: 60ms; }
+.stagger > *:nth-child(3) { animation-delay: 120ms; }
+.stagger > *:nth-child(4) { animation-delay: 180ms; }
+.stagger > *:nth-child(5) { animation-delay: 240ms; }
+.stagger > *:nth-child(6) { animation-delay: 300ms; }
+
+.lights-out {
+  animation: lights-out 1.2s ease-in both;
+}
+
+.lights-out > * {
+  animation: fade-in 0.6s ease-out 0.9s both;
+}
+
+.breathe {
+  animation: breathe 6s ease-in-out infinite;
+}
+
+.drift {
+  animation: drift 40s ease-in-out infinite alternate;
+}
+
+/* The alarm sound loops every 2 s; the rings follow that rhythm. */
+.pulse-ring {
+  animation: ring 2s cubic-bezier(0.1, 0.6, 0.3, 1) infinite;
+}
+
+.pulse-ring + .pulse-ring {
+  animation-delay: 0.5s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise, .line-in, .stagger > *, .lights-out, .lights-out > *,
+  .breathe, .drift, .pulse-ring, .quilt-plane {
+    animation: none !important;
+  }
+  .tilt {
+    transform: none !important;
+  }
+  .pulse-ring {
+    opacity: 0;
   }
 }
 
 :focus-visible {
-  outline: 2px solid white;
-  outline-offset: 4px;
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.on-alarm :focus-visible {
+  outline-color: #fff;
+}
+
+.on-alarm .primary {
+  background: #fff;
+  color: #7d1f19;
+}
+
+.on-alarm .primary:hover {
+  background: #fbe9e7;
+}
+
+.on-alarm .secondary {
+  border-color: #ffffff59;
+  background: #ffffff1f;
+  color: #fff;
+}
+
+.on-alarm .issue {
+  color: #ffe1dc;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-turmeric) 45%, transparent);
 }

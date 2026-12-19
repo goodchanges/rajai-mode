@@ -34,10 +34,9 @@ export function JoinActions({ url, meetingPath, stopAudio }: JoinProps) {
       <a className="action primary" href={url} target="_blank" rel="noopener noreferrer"
         onClick={() => { stopAudio(); setAsked(true); }}>
         Join meeting
-        <span className="-rotate-45"><Icon name="arrow" /></span>
       </a>
       {state === "left" ? (
-        <p role="status" className="flex items-center justify-center gap-2 py-2 text-center text-sm font-medium text-emerald-200">
+        <p role="status" className="flex items-center justify-center gap-2 py-2 text-center text-sm font-medium text-good">
           <Icon name="check" size={18} />Your notetaker has left. Good luck!
         </p>
       ) : (
@@ -83,7 +82,7 @@ export function Feedback({ path, saved }: { path: string; saved: Verdict | null 
   }
 
   return (
-    <section className="mt-5 border-t border-white/10 pt-5" aria-label="Alert feedback">
+    <section className="mt-6 border-t border-dashed border-line pt-5" aria-label="Alert feedback">
       <div className="flex items-center justify-between gap-3">
         <p role="status" className="text-[0.95rem] font-medium leading-snug">
           {verdict ? "Thanks, I'll learn from this." : pending ? "Saving…" : "Was this worth waking you?"}
@@ -94,7 +93,7 @@ export function Feedback({ path, saved }: { path: string; saved: Verdict | null 
               aria-pressed={verdict === vote} disabled={!!verdict || !!pending}
               onClick={() => submit(vote)}
               className={"grid size-12 place-items-center rounded-xl border text-xl transition-colors enabled:cursor-pointer enabled:hover:border-accent " +
-                ((verdict ?? pending) === vote ? "border-accent bg-accent/20" : "border-white/15 bg-white/5 disabled:opacity-40")}>
+                ((verdict ?? pending) === vote ? "border-accent bg-accent/15" : "border-line bg-wash disabled:opacity-40")}>
               {vote === "up" ? "👍" : "👎"}
             </button>
           ))}
