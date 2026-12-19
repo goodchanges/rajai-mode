@@ -82,4 +82,4 @@ Two limits apply to these results. The logged runs used 45 seconds of context, w
 ## Links
 
 - Code: https://github.com/goodchanges/rajai-mode
-- Demo video: VIDEO_LINK_HERE
+- Demo video: https://youtu.be/mKM54_Ri1ts

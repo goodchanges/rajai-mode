@@ -4,7 +4,7 @@
 
 Rajai Mode sends a clearly labelled AI notetaker into your meeting while you stay under the blanket. Give it a rule like “Call me if anyone asks for my update” and it listens for that moment. You get the reason and a quote when it wakes you, plus a summary when it leaves.
 
-**Demo video** — link coming soon
+**Demo video:** [watch on YouTube](https://youtu.be/mKM54_Ri1ts) (2:48)
 
 ## The problem
 
