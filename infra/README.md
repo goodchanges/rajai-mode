@@ -14,7 +14,7 @@ The default S3 CORS origin is `http://localhost:3000`. To allow another origin, 
 
 The server role covers the Bedrock inference profiles and their destination models. A successful deploy does not test model access. [AWS requires every destination region to be allowed by the organization's policies](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html). The APAC profiles can route outside Sydney.
 
-## Deploy the server and HTTPS endpoint
+## Deploy the server and HTTPS endpoints
 
 With the existing `rajai-mode` stack and AWS CLI v2 credentials, run from the repository root in PowerShell 7.
 
@@ -24,12 +24,12 @@ if ($LASTEXITCODE -ne 0) { throw "Template validation failed." }
 .\infra\deploy-server.ps1
 ```
 
-Use the script for server updates too. It reads the live stack, passes every parameter explicitly to both deployments, and inspects each change set before execution. It rejects changes outside the four server resources, removals and replacements. For a conditional change to the dynamic Ubuntu image alone, it checks that the running AMI matches the current SSM value before proceeding. The deployed day-1 `ServerRole` still has legacy Transcribe permissions removed from Git. The script preserves the stack's role definition in a temporary deployment copy and removes that copy on exit. It does not use Transcribe. A direct deployment of the repository template could change that role.
+Use the script for server updates too. It reads the live stack, passes every parameter explicitly to both deployments, and inspects each change set before execution. It rejects changes outside the server resources, removals and replacements. If CloudFormation flags the dynamic Ubuntu image as conditional, the script verifies that the running AMI matches SSM and permits an in-place security group attachment. The deployed day-1 `ServerRole` still has legacy Transcribe permissions removed from Git. The script preserves the stack's role definition in a temporary deployment copy and removes that copy on exit. It does not use Transcribe. A direct deployment of the repository template could change that role.
 
 1. The first update keeps `WebOrigins` and any existing origin and instance type. It sets `DeployServer=true` and looks up the Sydney CloudFront origin-facing prefix list. New servers use `m7i-flex.large` (2 vCPU, 8 GiB) on the AWS Free plan. Run one bot at a time with `base.en` and int8 for live transcription. The server uses a default public subnet, Ubuntu 24.04 amd64, a 60 GB gp3 root volume and the existing instance profile. IMDSv2 is required with hop limit 2. On first boot, user data creates a private 4 GiB `/swapfile`, enables swap and adds it to `/etc/fstab` for subsequent boots. Check with `swapon --show` after cloud-init completes.
-2. The script checks the instance public DNS name against the assigned Elastic IP. Only a nonempty `ApiOriginDomain` enables the distribution. The second update uses the verified hostname and keeps the other parameters. Rerunning retains the existing distribution during stage one.
+2. The script checks the instance public DNS name against the assigned Elastic IP. A nonempty `ApiOriginDomain` enables both distributions. If needed, the second update sets the verified hostname and keeps the other parameters.
 
-The script prints `InstanceId`, `ElasticIp` and `ApiUrl`. CloudFront redirects viewers to HTTPS, disables caching, and forwards all seven HTTP methods to the origin over HTTP on TCP 8000. The security group permits inbound connections only from the CloudFront prefix list. Keep API authentication enabled because the list is shared across distributions. The server still needs the application installed and listening on port 8000 before `ApiUrl/health` can respond. Set the web server's `BACKEND_URL` to `ApiUrl` when the backend is ready.
+The script prints `InstanceId`, `ElasticIp`, `ApiUrl` and `WebUrl`. Both CloudFront distributions redirect viewers to HTTPS and forward all seven methods without caching. Separate security groups restrict ports 8000 (API) and 3000 (web) to the shared CloudFront origin-facing prefix list. Keep API authentication enabled. Follow the [web hosting guide](../docs/web-hosting.md) to apply `WebUrl` to S3 and push links, then start both services through SSM. The production proxy uses the local API over the host network.
 
 ### Session Manager and power controls
 
@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0 -or $id -notlike 'i-*') { throw "Server output missing."
 aws ssm start-session --target $id --region ap-southeast-2
 ```
 
-Run `.\infra\server-stop.ps1` to stop compute and `.\infra\server-start.ps1` to resume it. Both wait for the EC2 state. Application startup can take longer. The Elastic IP and origin DNS stay assigned across stops. Storage and public IPv4 charges continue while stopped. Keep `DeployServer=true` when stopping temporarily. Setting it to false removes the instance, its root disk, security group and address.
+Run `.\infra\server-stop.ps1` to stop compute and `.\infra\server-start.ps1` to resume it. Both wait for the EC2 state. Application startup can take longer. The Elastic IP and origin DNS stay assigned across stops. Storage and public IPv4 charges continue while stopped. Keep `DeployServer=true` when stopping temporarily. Setting it to false removes the instance, its root disk, security groups and address.
 
 ## Print API settings
 

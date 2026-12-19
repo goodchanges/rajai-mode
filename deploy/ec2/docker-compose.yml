@@ -24,3 +24,29 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  web:
+    image: rajai-web:local
+    build:
+      context: ../../web
+    network_mode: host
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      BACKEND_URL: http://127.0.0.1:8000
+      # update.sh passes only this key from /opt/rajai/api/.env at startup.
+      API_KEY:
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:3000/")
+          .then(r => process.exit(r.status === 200 ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Rajai Mode backend storage, scheduling, service roles and optional API server in ap-southeast-2.
+Description: Rajai Mode storage, scheduling, service roles and optional API and web server in ap-southeast-2.
 
 Parameters:
   WebOrigins:
@@ -279,6 +279,18 @@ Resources:
           SourcePrefixListId: !Ref CloudFrontPrefixListId
       # Keep the default allow-all outbound rules on this new default-VPC group.
 
+  # A CloudFront origin-facing prefix list consumes 55 of the default 60 rules per group.
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: CreateServer
+    Properties:
+      GroupDescription: Rajai web from CloudFront only
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3000
+          ToPort: 3000
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+
   ServerInstance:
     Type: AWS::EC2::Instance
     Condition: CreateServer
@@ -288,6 +300,7 @@ Resources:
       IamInstanceProfile: !Ref ServerInstanceProfile
       SecurityGroupIds:
         - !GetAtt ServerSecurityGroup.GroupId
+        - !GetAtt WebSecurityGroup.GroupId
       MetadataOptions:
         HttpEndpoint: enabled
         HttpTokens: required
@@ -344,6 +357,27 @@ Resources:
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
 
+  WebDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: CreateDistribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: RajaiWeb
+            DomainName: !Ref ApiOriginDomain
+            CustomOriginConfig:
+              OriginProtocolPolicy: http-only
+              HTTPPort: 3000
+              OriginReadTimeout: 60
+        DefaultCacheBehavior:
+          TargetOriginId: RajaiWeb
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+
 Outputs:
   MeetingsTableName:
     Value: !Ref MeetingsTable
@@ -372,3 +406,6 @@ Outputs:
   ApiUrl:
     Condition: CreateDistribution
     Value: !Sub "https://${ApiDistribution.DomainName}"
+  WebUrl:
+    Condition: CreateDistribution
+    Value: !Sub "https://${WebDistribution.DomainName}"

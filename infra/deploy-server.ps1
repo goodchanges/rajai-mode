@@ -17,9 +17,23 @@ function Test-RajaiImageReference {
     param($Change)
 
     # CloudFormation reports an unversioned SSM reference as conditional even for the same AMI.
-    if ($Change.LogicalResourceId -ne 'ServerInstance' -or $Change.Details.Count -ne 1 -or
-        $Change.Details[0].Target.Name -ne 'ImageId' -or $Change.Details[0].Evaluation -ne 'Dynamic') {
-        return $false
+    if ($Change.LogicalResourceId -ne 'ServerInstance') { return $false }
+    $images = @($Change.Details | Where-Object { $_.Target.Name -eq 'ImageId' })
+    # With property values included, an unchanged dynamic ImageId can be omitted.
+    if (-not $Change.Details.Count -or $images.Count -gt 1 -or
+        ($images.Count -and $images[0].Evaluation -ne 'Dynamic')) { return $false }
+    # CloudFormation marks this VPC attachment conditional. Only append the web
+    # group to the existing API group and reject any other property change.
+    $other = @($Change.Details | Where-Object { $_.Target.Name -ne 'ImageId' })
+    if ($other.Count) {
+        if ($other | Where-Object { $_.Target.Name -ne 'SecurityGroupIds' -or
+            $_.Target.RequiresRecreation -eq 'Always' }) { return $false }
+        if ('WebSecurityGroup.GroupId' -notin $other.CausingEntity) { return $false }
+        $before = ($Change.BeforeContext | ConvertFrom-Json).Properties.SecurityGroupIds
+        $after = ($Change.AfterContext | ConvertFrom-Json).Properties.SecurityGroupIds
+        if ($before.Count -ne 1 -or $after.Count -ne 2 -or $before[0] -ne $after[0]) {
+            return $false
+        }
     }
     $image = Invoke-RajaiAws @('ec2', 'describe-instances', '--instance-ids', $Change.PhysicalResourceId,
         '--query', 'Reservations[0].Instances[0].ImageId', '--output', 'text')
@@ -48,8 +62,10 @@ function Publish-ServerStage {
         }
         $changeSet = $Matches[0]
         $changes = Invoke-RajaiAws @('cloudformation', 'describe-change-set',
-            '--change-set-name', $changeSet, '--query', 'Changes[].ResourceChange', '--output', 'json')
-        $allowed = @('ServerSecurityGroup', 'ServerInstance', 'ServerAddress', 'ApiDistribution')
+            '--change-set-name', $changeSet, '--include-property-values',
+            '--query', 'Changes[].ResourceChange', '--output', 'json')
+        $allowed = @('ServerSecurityGroup', 'WebSecurityGroup', 'ServerInstance', 'ServerAddress',
+            'ApiDistribution', 'WebDistribution')
         foreach ($item in ($changes | ConvertFrom-Json)) {
             Write-Host "$($item.Action) $($item.LogicalResourceId)"
             if ($item.LogicalResourceId -notin $allowed -or $item.Action -notin 'Add','Modify' -or
@@ -107,11 +123,14 @@ try {
     }
     if ($domain -ne $expected) { throw "Expected $expected for $ip but got '$domain'." }
 
-    Write-Host "Stage 2: CloudFront origin $domain"
-    $values['ApiOriginDomain'] = $domain
-    Publish-ServerStage $template $values
-    $final = Get-RajaiStack $StackName
-    Write-Host "ApiUrl=$(Get-RajaiOutput $final 'ApiUrl')"
+    if ($values['ApiOriginDomain'] -ne $domain) {
+        Write-Host "Stage 2: CloudFront origin $domain"
+        $values['ApiOriginDomain'] = $domain
+        Publish-ServerStage $template $values
+        $stack = Get-RajaiStack $StackName
+    }
+    Write-Host "ApiUrl=$(Get-RajaiOutput $stack 'ApiUrl')"
+    Write-Host "WebUrl=$(Get-RajaiOutput $stack 'WebUrl')"
 } finally {
     Remove-Item -LiteralPath $template -Force
 }

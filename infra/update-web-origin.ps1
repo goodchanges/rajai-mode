@@ -1,14 +1,16 @@
 param(
-    [Parameter(Mandatory, Position = 0)][string]$AmplifyUrl,
+    [Parameter(Position = 0)][string]$WebUrl,
     [string]$StackName = 'rajai-mode'
 )
 . "$PSScriptRoot/server-common.ps1"
 
-if ($AmplifyUrl -notmatch '\Ahttps://main\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.amplifyapp\.com/?\z') {
-    throw 'Supply the main branch origin, e.g. https://main.d123example.amplifyapp.com'
-}
-$origins = 'http://localhost:3000,' + $AmplifyUrl.TrimEnd('/').ToLowerInvariant()
 $stack = Get-RajaiStack $StackName
+$origin = Get-RajaiOutput $stack 'WebUrl'
+if ($origin -cnotmatch '\Ahttps://[a-z0-9]+\.cloudfront\.net\z' -or
+    ($WebUrl -and $WebUrl.TrimEnd('/') -ne $origin)) {
+    throw 'Use the WebUrl output of this stack.'
+}
+$origins = "http://localhost:3000,$origin"
 $current = $stack.Parameters | Where-Object ParameterKey -eq 'WebOrigins'
 if (-not $current) { throw 'Missing existing WebOrigins parameter.' }
 if ($stack.StackStatus -like '*_IN_PROGRESS') { throw 'Wait for the current stack operation to finish.' }
@@ -17,12 +19,13 @@ if ($current.ParameterValue -ceq $origins) {
     return
 }
 
-# Preserve the deployed template (including its legacy role) and any masked values.
+# Use the deployed template and pass all five non-secret parameters explicitly.
 $parameters = foreach ($item in $stack.Parameters) {
     if ($item.ParameterKey -eq 'WebOrigins') {
         @{ ParameterKey = 'WebOrigins'; ParameterValue = $origins }
     } else {
-        @{ ParameterKey = $item.ParameterKey; UsePreviousValue = $true }
+        if ($item.ParameterValue -eq '****') { throw "Cannot forward a masked stack parameter." }
+        @{ ParameterKey = $item.ParameterKey; ParameterValue = $item.ParameterValue }
     }
 }
 
@@ -49,6 +52,18 @@ foreach ($change in ($plan | ConvertFrom-Json)) {
         -not ($change.Details | Where-Object { $_.Target.Name -ne 'CorsConfiguration' })) {
         $bucketChange = $true
         continue
+    }
+    # CloudFormation also lists consumers of the bucket ARN and instance ID.
+    # Only allow the existing references, with no resource replacement.
+    if ($change.Action -eq 'Modify' -and $change.Replacement -eq 'False' -and
+        $change.Details.Count -eq 1 -and $change.Details[0].Evaluation -eq 'Dynamic') {
+        $detail = $change.Details[0]
+        if ($change.LogicalResourceId -eq 'ServerAddress' -and
+            $detail.Target.Name -eq 'InstanceId' -and $detail.ChangeSource -eq 'ResourceReference' -and
+            $detail.CausingEntity -eq 'ServerInstance') { continue }
+        if ($change.LogicalResourceId -eq 'ServerRole' -and
+            $detail.Target.Name -eq 'Policies' -and $detail.ChangeSource -eq 'ResourceAttribute' -and
+            $detail.CausingEntity -eq 'MediaBucket.Arn') { continue }
     }
     # As in deploy-server.ps1, a dynamic AMI reference can appear even if unchanged.
     if ($change.Action -eq 'Modify' -and $change.LogicalResourceId -eq 'ServerInstance' -and
