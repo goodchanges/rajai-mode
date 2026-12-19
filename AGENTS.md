@@ -23,7 +23,7 @@ Hackathon: Winter Hacks (AWS). Deadline: midnight IST, Sunday 20 December 2026. 
 | --- | --- |
 | Backend | Python 3.12+, FastAPI, uvicorn, pydantic v2, pydantic-settings, boto3, `faster-whisper` (local speech-to-text, CPU), `rapidfuzz`, `jellyfish`, `pywebpush`, `httpx`, `python-dotenv` |
 | Backend tests | pytest, pytest-asyncio, `moto[dynamodb,s3,sqs,scheduler]`, ruff |
-| Frontend | Next.js (App Router, TypeScript), Tailwind CSS, deployed on AWS Amplify Hosting |
+| Frontend | Next.js (App Router, TypeScript), Tailwind CSS, `output: "standalone"`, runs in Docker on the EC2 server behind its own CloudFront distribution (Amplify's new console served it as static files, so it's not used) |
 | Meeting bot | Vexa 0.12, self-hosted on one EC2 server with `make all` |
 | Speech-to-text | **faster-whisper on CPU** (open source). Amazon Transcribe is blocked for this account by a service control policy (batch and streaming), and the GPU instance quota is 0. Fixtures are made locally with faster-whisper; live meetings use Vexa's bundled transcription service, or our `stt-adapter/` (an OpenAI-compatible faster-whisper server) if Vexa's can't run on CPU. Pass the user's name and nicknames as the initial prompt so names are spelled right. |
 | AI | Amazon Bedrock Converse API. Fast check: `BEDROCK_FAST_MODEL_ID` (default `apac.amazon.nova-lite-v1:0`). Summary: `BEDROCK_SUMMARY_MODEL_ID` (default `apac.amazon.nova-pro-v1:0`). Model IDs come from env, never hard-coded elsewhere. |

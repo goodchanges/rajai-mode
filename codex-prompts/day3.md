@@ -8,7 +8,7 @@
 | 3.2 | Selfie upload, dashboard and schedule page | 1.5 h |
 | 3.3 | Live meeting page and summary view | 1.5 h |
 | 3.4 | Alert page: "I'm in" and thumbs | 45 min |
-| 3.5 | Deploy the web app on AWS Amplify | 1 h |
+| 3.5 | Deploy the web app (done on EC2 behind CloudFront; Amplify's new console served it as static files) | 1 h |
 | 3.6 | Hardening, preflight and rehearsals | 2 h |
 | 3.7 | README and architecture | 1 h |
 
@@ -150,24 +150,24 @@ Read AGENTS.md and the whole codebase.
 
 Task: make the demo path hard to break.
 
-1. scripts/preflight.py (run from my PC with API_URL and API_KEY): checks and prints PASS/FAIL with a one-line fix hint for each: API /health through CloudFront; Vexa reachable from the API (add GET /health/deep on the backend that checks Vexa /bots/status, a DynamoDB read, an S3 head-bucket, and a 1-token Bedrock call to the fast model; it requires the API key); at least one push subscription saved; RUN_SCHEDULER_POLLER true on the server (report it in /health/deep). Exit non-zero on any FAIL.
+1. scripts/preflight.py (run from my PC with API_URL and API_KEY): checks and prints PASS/FAIL with a one-line fix hint for each: API /health through CloudFront; Vexa reachable from the API (add GET /health/deep on the backend that checks Vexa /bots/status, a DynamoDB read, an S3 head-bucket, and a 1-token Bedrock call to the fast model; it requires the API key); at least one push subscription saved; the web app answers at its CloudFront WebUrl (stack output) with / and /sw.js returning 200; and only if api/app/scheduler.py exists, RUN_SCHEDULER_POLLER true on the server (report it in /health/deep). Exit non-zero on any FAIL.
 2. scripts/reset_demo.py --yes: deletes all meetings, transcript lines and alerts for user "demo" (never the user record or push subscriptions), so the video starts from a clean dashboard. Without --yes it only prints what it would delete.
 3. Review the code for these failure modes and fix each, with a test where possible:
    - Bot never admitted: after 10 minutes in awaiting_admission, stop the bot, set status failed with "The host didn't let the notetaker in."
    - Vexa returns errors mid-meeting: the source retries with backoff for up to 60 s before giving up, and logs clearly.
    - Bedrock throttling or timeout during a check: skip that check, log, and retry at the next tick; never crash the runner.
    - The server restarts mid-meeting: on startup, meetings stuck in "joining" or "live" for more than 2 minutes are marked "failed" with "The server restarted." (no auto-resume).
-   - Duplicate SQS delivery: starting is idempotent.
+   - Starting twice (double tap, or a duplicate SQS delivery if scheduling exists): starting is idempotent.
    - Time zones: the UI shows local time; the API stores UTC; check one IST example end to end in a test.
 4. Make sure logs on the server show, per meeting: bot requested, status changes, each AI check (decision + latency, no transcript text), each alert and its delivery results.
 
 Run pytest, ruff, npm run lint and npm run build; fix until green. List anything you found but did not fix.
 ```
 
-**You do: two full rehearsals** (deploy first with `update.sh` on the server):
+**You do: two full rehearsals** (tell Codex to deploy with `update.sh` through SSM first, after you push):
 
 1. `python -m scripts.preflight` → all PASS.
-2. From your phone, create a Teams meeting in Rajai Mode with the four practice rules and your selfie ("Join now", or 5 minutes ahead if scheduling was built).
+2. From your phone, open the web app (https://d1bk5slnf6a4lu.cloudfront.net) and create a Teams meeting in Rajai Mode with the four practice rules and your selfie ("Join now", or 5 minutes ahead if scheduling was built).
 3. Your friend hosts, admits the bot, and says the trigger lines.
 4. The push and alarm arrive on your phone for each; open the alert, tap "Join meeting", then "I'm in", rate it.
 5. After it ends, the meeting page shows the summary.
@@ -179,7 +179,7 @@ Both rehearsals must work start to finish. Write down anything odd and fix it wi
 ## 3.7 README and architecture
 
 ```text
-Read AGENTS.md, the whole repo, docs/eval-log.md, deploy/ec2/RUNBOOK.md and docs/amplify-setup.md.
+Read AGENTS.md, the whole repo, docs/eval-log.md, deploy/ec2/RUNBOOK.md and docs/web-hosting.md.
 
 Task: write the README judges will read. Facts only from the repo; don't claim anything that isn't built.
 
@@ -188,10 +188,10 @@ Sections:
 2. The problem (winter mornings, early calls with US or EU teams, flu, fog delays, power cuts) in 3 sentences.
 3. How it works, as the user sees it: schedule → write rules → sleep → get woken only if needed → join with one tap → summary.
 4. Honest by design: the bot always joins as "<Name> - AI notetaker"; the host must let it in, so everyone sees it; it never speaks or acts for the user; no cloned face or voice.
-5. Architecture: a Mermaid diagram (flowchart LR) with Web app (Amplify) → CloudFront → FastAPI on EC2; EventBridge Scheduler → SQS → FastAPI; FastAPI → Vexa bot → Meet/Zoom/Teams; Vexa → speech-to-text (faster-whisper on CPU on the same EC2 server, or the fallback actually used, per RUNBOOK); FastAPI → Bedrock (wake check, summary); FastAPI → Polly → S3; FastAPI → Web Push → phone; FastAPI ↔ DynamoDB. Then a table: each AWS service, and what it does here.
+5. Architecture: a Mermaid diagram (flowchart LR) with Phone/browser → CloudFront → Next.js web app on EC2 → FastAPI on EC2 (same server); include EventBridge Scheduler → SQS → FastAPI ONLY if api/app/scheduler.py exists and is wired up; FastAPI → Vexa bot → Microsoft Teams (tested; Zoom and Meet are supported by Vexa but untested or blocked, say which); Vexa → speech-to-text (faster-whisper on CPU on the same EC2 server, or the fallback actually used, per RUNBOOK); FastAPI → Bedrock (wake check, summary); FastAPI → Polly → S3; FastAPI → Web Push → phone; FastAPI ↔ DynamoDB. Then a table: each AWS service, and what it does here.
 6. The wake engine: name check, 15-second AI check with plain-language rules, quote verification, noise control, feedback. Include the latest eval result from docs/eval-log.md (caught x/4, false alarms).
-7. Run it yourself: prerequisites, CloudFormation deploy, server setup (link RUNBOOK), Amplify (link docs/amplify-setup.md), local dev.
-8. Limits, stated plainly: the host must admit the bot; Vexa can't show a photo tile or post chat; wake-ups are push notifications with an alarm, not phone calls; English meetings tested; one demo user, no sign-in.
+7. Run it yourself: prerequisites, CloudFormation deploy, server setup (link RUNBOOK), web hosting (link docs/web-hosting.md), local dev.
+8. Limits, stated plainly: the host must admit the bot; Vexa can't show a photo tile or post chat; wake-ups are push notifications with an alarm, not phone calls; English meetings tested; tested on Microsoft Teams (Google Meet meetings hosted by personal Gmail accounts block signed-out bots); runs on one small CPU server, so one bot at a time; one demo user, no sign-in; if scheduling isn't built, the bot is sent with "Join now".
 9. Built with: list. Licence: the repo's licence.
 
 Also export the Mermaid diagram as docs/architecture.svg if `npx @mermaid-js/mermaid-cli` works; if not, say so and I'll screenshot it from GitHub.
