@@ -5,7 +5,9 @@ import { useState } from "react";
 import { type Meeting, platformFor, platforms, StatusChip } from "../../meeting";
 import { Icon, SelfieCard } from "../../ui";
 import { Alerts, FullTranscript, Transcript } from "./activity";
+import Bedside from "./bedside";
 import MeetingSummary from "./summary";
+import type { Session } from "./use-bedside-alerts";
 import { useMeeting } from "./use-meeting";
 
 type Action = "im-in" | "stop" | "start" | "summary";
@@ -53,7 +55,8 @@ function failureReason(error: string | null) {
 
 export default function MeetingView({ id }: { id: string }) {
   const path = "/api/backend/meetings/" + encodeURIComponent(id);
-  const { meeting, lines, alerts, reconnecting, missing, refresh } = useMeeting(path);
+  const [session, setSession] = useState<Session | null>(null);
+  const { meeting, lines, alerts, reconnecting, missing, refresh } = useMeeting(path, !!session);
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState("");
 
@@ -103,6 +106,8 @@ export default function MeetingView({ id }: { id: string }) {
       {connection}
       <header className="mb-6 flex flex-col gap-5 md:flex-row md:flex-wrap md:items-center">
         <Header meeting={meeting} />
+        <Bedside meeting={meeting} path={path} alerts={alerts}
+          reconnecting={reconnecting} session={session} setSession={setSession} />
         {meeting.selfie_url && (
           <div className="w-full max-w-56 shrink-0">
             <SelfieCard name={meeting.display_name} url={meeting.selfie_url} />

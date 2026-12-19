@@ -11,6 +11,11 @@ export type Alert = {
   created_at: string;
 };
 
+// Preserve cancellation in browsers without support for combining signals.
+export function withTimeout(signal: AbortSignal, ms: number) {
+  return AbortSignal.any?.([signal, AbortSignal.timeout(ms)]) ?? signal;
+}
+
 // Each feed has one request at a time. A successful final read ends its loop.
 // Changing the key cancels stale work, including a live read overtaken by “ended”.
 function usePoll(key: string | number | null, interval: number, load: (signal: AbortSignal) => Promise<boolean>) {
@@ -30,7 +35,7 @@ function usePoll(key: string | number | null, interval: number, load: (signal: A
       request = current;
       const started = Date.now();
       try {
-        const repeat = await read.current(AbortSignal.any([current.signal, AbortSignal.timeout(12000)]));
+        const repeat = await read.current(withTimeout(current.signal, 12000));
         if (current.signal.aborted) return;
         setRetrying(false);
         done = !repeat;
@@ -60,7 +65,7 @@ function usePoll(key: string | number | null, interval: number, load: (signal: A
   return key !== null && retrying;
 }
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Unable to load meeting data");
   const data: T = await response.json();
@@ -68,13 +73,15 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   return data;
 }
 
-export function useMeeting(path: string) {
+export function useMeeting(path: string, armed: boolean) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [missing, setMissing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [lines, setLines] = useState<Line[] | null>(null);
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const phase = meeting?.status === "live" || meeting?.status === "ended" ? meeting.status : null;
+
+  const bedside = armed && (meeting?.status === "joining" || phase === "live");
 
   const meetingError = usePoll(revision, 3000, async (signal) => {
     const response = await fetch(path, { signal, cache: "no-store" });
@@ -95,7 +102,7 @@ export function useMeeting(path: string) {
     return ["scheduled", "joining", "live"].includes(next.status);
   });
 
-  const transcriptError = usePoll(phase, 2000, async (signal) => {
+  const transcriptError = usePoll(bedside ? null : phase, 2000, async (signal) => {
     // The API caps each page at 500 lines by default, including on a direct visit.
     let after = lines?.at(-1)?.seq ?? -1;
     while (true) {
@@ -113,10 +120,10 @@ export function useMeeting(path: string) {
     return phase === "live";
   });
 
-  const alertsError = usePoll(phase, 3000, async (signal) => {
+  const alertsError = usePoll(bedside ? "bedside" : phase, bedside ? 2000 : 3000, async (signal) => {
     const next = await get<Alert[]>(path + "/alerts", signal);
     setAlerts(next.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.at_s - a.at_s));
-    return phase === "live";
+    return bedside || phase === "live";
   });
 
   return {

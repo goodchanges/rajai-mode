@@ -17,6 +17,11 @@ self.addEventListener("push", (event) => {
         : { vibrate: [300] }),
     }),
   );
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      for (const client of windows) client.postMessage(payload);
+    }),
+  );
 });
 
 async function openAlert(url) {
