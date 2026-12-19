@@ -126,15 +126,21 @@ Read AGENTS.md. vendor/vexa holds the Vexa source.
 
 First, a fix found in testing: Microsoft Teams refuses the guest name "Ayush (AI notetaker)" (parentheses are not allowed), so the bot sits on the pre-join screen forever. Change Meeting.bot_name in app/models.py to f"{clean_name} - AI notetaker", where clean_name is display_name with every character other than letters, digits, spaces and - ' _ @ . removed (collapse repeated spaces; if nothing is left, use "Someone"). Update the tests that expect the old format, and add one for a display_name with brackets or emoji. Then the task below.
 
+Facts from a real Teams test on our server (19 Dec), build for them:
+- Segment start/end are Unix epoch seconds (e.g. 1797660869.124), not meeting-relative. Convert to the meeting clock: start_s = start - t0, where t0 is the start of the first completed segment seen (store t0 on the meeting so a restarted runner keeps the same clock).
+- speaker is the real Teams display name ("AYUSH VERMA"); keep it as is.
+- base.en heard "Ayush" as "are yous" and "I use", and "30th" as "38th". NameMatcher already handles "I use"; add test cases for "are yous" too, without making it match ordinary phrases like "are you sure". Don't try to fix dates; the AI check reads context.
+- Drafts (completed false) are rewritten until final, so only completed segments become TranscriptLines.
+
 Task: live meetings through Vexa.
 
 1. app/vexa_client.py: an async httpx client (base URL settings.VEXA_API_URL, header X-API-Key settings.VEXA_API_KEY, 15 s timeout) with:
-   - request_bot(meeting_url, passcode, bot_name, language=None) → returns (platform, native_meeting_id, raw response). Send meeting_url (Vexa parses it), passcode only if set, bot_name, and automatic_leave.max_time_left_alone = 120000. Handle 409 (a bot is already in this meeting: treat as success and reuse it), 403/429 (concurrency limit: clear error), 503 (speech-to-text not configured: clear error), 422 (show Vexa's message).
+   - request_bot(meeting_url, passcode, bot_name, language="en") → returns (platform, native_meeting_id, raw response). Send meeting_url (Vexa parses it), passcode only if set, bot_name, and automatic_leave.max_time_left_alone = 120000. Handle 409 (a bot is already in this meeting: treat as success and reuse it), 403/429 (concurrency limit: clear error), 503 (speech-to-text not configured: clear error), 422 (show Vexa's message).
    - get_transcript(platform, native_meeting_id) → list of segments.
    - get_meeting_status(platform, native_meeting_id) → one of Vexa's status strings. Find the right endpoint in vendor/vexa docs/source (do not guess).
    - stop_bot(platform, native_meeting_id).
    Verify every path, field and status value against vendor/vexa and cite the files in comments.
-2. app/sources/vexa_live.py: VexaLiveSource(meeting, vexa_client, poll_s=2.0). lines() polls the transcript every poll_s; yields each segment once, only when completed is true, ordered by start; dedupes by segment_id (fall back to start+text if there's no id); maps to TranscriptLine (start_s=start, end_s=end, speaker or "Speaker 1"). Every 5 s it also checks the meeting status and stores it on our meeting as vexa_status (so the UI can show "Waiting to be admitted"). It ends when status is completed or failed, or when stop() is called, after one last transcript fetch.
+2. app/sources/vexa_live.py: VexaLiveSource(meeting, vexa_client, poll_s=2.0). lines() polls the transcript every poll_s; yields each segment once, only when completed is true, ordered by start; dedupes by segment_id (fall back to start+text if there's no id); maps to TranscriptLine (start_s and end_s on the meeting clock as described above, speaker or "Speaker 1"). Every 5 s it also checks the meeting status and stores it on our meeting as vexa_status (so the UI can show "Waiting to be admitted"). It ends when status is completed or failed, or when stop() is called, after one last transcript fetch.
 3. Route POST /meetings/{id}/start for source_kind "live": set status "joining", request the bot with bot_name taken from the stored meeting (always "<display_name> - AI notetaker"), store platform and native_meeting_id, then run MeetingRunner with VexaLiveSource. If request_bot fails, set status "failed" with the error message stored on the meeting, and return 502 with the message.
 4. Route POST /meetings/{id}/im-in: the user joined for real. Call stop_bot, record joined_at, stop the runner (the runner still does its final check and sets "ended"). Idempotent.
 5. POST /meetings/{id}/stop for live meetings also calls stop_bot.
