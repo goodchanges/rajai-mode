@@ -167,7 +167,7 @@ Run pytest, ruff, npm run lint and npm run build; fix until green. List anything
 **You do: two full rehearsals** (tell Codex to deploy with `update.sh` through SSM first, after you push):
 
 1. `python -m scripts.preflight` → all PASS.
-2. From your phone, open the web app (https://d1bk5slnf6a4lu.cloudfront.net) and create a Teams meeting in Rajai Mode with the four practice rules and your selfie ("Join now", or 5 minutes ahead if scheduling was built).
+2. From your phone, open the web app (the web app URL (WebUrl output of the rajai-mode stack)) and create a Teams meeting in Rajai Mode with the four practice rules and your selfie ("Join now", or 5 minutes ahead if scheduling was built).
 3. Your friend hosts, admits the bot, and says the trigger lines.
 4. The push and alarm arrive on your phone for each; open the alert, tap "Join meeting", then "I'm in", rate it.
 5. After it ends, the meeting page shows the summary.

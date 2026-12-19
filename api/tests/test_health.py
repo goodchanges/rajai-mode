@@ -130,8 +130,7 @@ async def test_deep_health_checks_are_independent_and_private(
             "s3": True,
             "bedrock": not offline,
             "push_subscriptions": True,
-            "run_scheduler_poller": not offline,
-        }
+        }  # no scheduler.py yet, so no poller check
         aws.head_bucket.assert_called_once_with(Bucket="media")
         aws.converse.assert_called_once()
         assert aws.converse.call_args.kwargs["modelId"] == "fast-model"

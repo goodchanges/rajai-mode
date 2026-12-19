@@ -26,8 +26,15 @@ from scripts import preflight
     ],
 )
 def test_preflight(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failed: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    failed: str,
 ) -> None:
+    # Pretend scheduling is built, so the poller check is covered too.
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "scheduler.py").write_text("")
+    monkeypatch.setattr(preflight, "API_DIR", tmp_path)
     api = "https://api.cloudfront.net"
     web = "https://web.cloudfront.net"
     settings = Settings(_env_file=None, API_URL=api + "/", API_KEY="private-key")
