@@ -58,16 +58,17 @@ Web (all calls through /api/backend):
 4. A shared layout: top bar with "Rajai Mode", links Dashboard, New meeting, Settings. Dark, calm design; large touch targets; works at 375 px wide.
 5. / (Dashboard): meetings newest first, each with title (platform name + start time in the browser's time zone), a status chip (Scheduled, Joining, Waiting to be admitted, Live, Ended, Failed, Cancelled; "Waiting to be admitted" comes from vexa_status awaiting_admission), alert count, and a link to the meeting page. An empty state with a "Schedule your first meeting" button.
 6. /new (Schedule a meeting), a client form:
-   - Meeting link (required) and passcode (optional). Show the detected platform (Google Meet, Zoom, Teams) under the field, or an error for other links.
-   - When: "Join now" or a date-time picker (local time; send ISO 8601 with the browser's offset).
+   - Meeting link (required) and passcode (optional). Show the detected platform (Teams, Zoom, Google Meet) under the field, or an error for other links. For Google Meet links add a hint: "Meet only lets the notetaker in when the meeting is hosted from a work or school account."
+   - When: "Join now" (the default). Show a date-time picker for "Later" (local time; send ISO 8601 with the browser's offset) ONLY if the backend supports scheduling (check whether api/app/scheduler.py exists and POST /meetings schedules a join); otherwise leave it out. "Join now" creates the meeting and then calls POST /meetings/{id}/start.
    - Your name and nicknames (comma separated). Under it, live preview text: The bot will join as "<name> - AI notetaker".
    - Optional selfie upload (presigned POST), with a preview card exactly like the one people will see on the dashboard: the photo with a banner across the bottom "<name>'s AI notetaker · away, will be alerted if needed". Add a note: "Your photo is shown on your dashboard and alerts. The bot itself joins with its name only."
    - Wake rules: a list of rows, each a text box and a level select (Call me / Notify me / Summary only), "Add rule" (max 10), remove buttons, and 3 example chips that add a row when tapped: "Call me if anyone asks for my update", "Notify me if the client talks about budget", "Call me if a deadline changes". If there are no rules, show: "No rules: I'll wake you for anything you'd regret missing."
    - Submit → POST /meetings → go to the meeting page. Show backend validation errors next to the right fields.
 7. Run npm run lint and npm run build; run pytest; fix until green.
+8. Deploy the backend (it now also has the 3.1 summary code): tell me when to push, then start the server with infra/server-start.ps1, run deploy/ec2/update.sh through SSM, check https://d8ng0e1f9ivws.cloudfront.net/health, and leave the server RUNNING for my check. Don't commit.
 ```
 
-**Check:** locally (API on `STORE=dynamo`, `npm run dev`), schedule a meeting 10 minutes ahead with a selfie and two rules. It appears on the dashboard as Scheduled, and the schedule `rajai-<id>` appears in the EventBridge Scheduler console. Delete it from the dashboard or with `DELETE /meetings/<id>` so the server doesn't send a bot.
+**Check:** locally (`npm run dev`, with `BACKEND_URL` in `web/.env.local` pointing at the server's CloudFront URL and the server running), create a meeting with a selfie and two rules using a Teams link, "Join now". It appears on the dashboard, the bot asks to join, and the meeting page opens. Stop it from the meeting page afterwards.
 
 ---
 
@@ -164,7 +165,7 @@ Run pytest, ruff, npm run lint and npm run build; fix until green. List anything
 **You do: two full rehearsals** (deploy first with `update.sh` on the server):
 
 1. `python -m scripts.preflight` → all PASS.
-2. From your phone, schedule a Meet 5 minutes ahead with the four practice rules and your selfie.
+2. From your phone, create a Teams meeting in Rajai Mode with the four practice rules and your selfie ("Join now", or 5 minutes ahead if scheduling was built).
 3. Your friend hosts, admits the bot, and says the trigger lines.
 4. The push and alarm arrive on your phone for each; open the alert, tap "Join meeting", then "I'm in", rate it.
 5. After it ends, the meeting page shows the summary.

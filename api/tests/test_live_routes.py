@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from app import main
+from app import bedrock, main
 from app.config import Settings
 from app.models import Meeting, MeetingStatus, TranscriptLine
 from app.store.base import Store
@@ -114,6 +114,20 @@ async def client(
         VEXA_API_KEY="test-vexa-key",
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        bedrock,
+        "converse_tool",
+        AsyncMock(
+            return_value={
+                "tldr": "Meeting recap.",
+                "decisions": [],
+                "tasks_for_you": [],
+                "questions_for_you": [],
+                "deadlines": [],
+                "highlights": [],
+            }
+        ),
+    )
     monkeypatch.setattr(main, "AiChecker", Mock(return_value=Mock(check=room.check)))
     vexa = VexaClient(settings, transport=httpx.MockTransport(room.respond))
     app = main.create_app(vexa_client=vexa)
@@ -163,6 +177,7 @@ async def assert_leave_once(client: httpx.AsyncClient, room: TeamsRoom, action: 
     assert main.get_runner(room.meeting_id) is None
     ended = await room.wait_for("ended")
     assert ended.error is None and ended.ended_at is not None
+    assert ended.summary and ended.summary["tldr"] == "Meeting recap."
     assert (ended.joined_at is not None) == (action == "im-in")
     repeated = await client.post(f"{room.path}/{action}")
     assert repeated.status_code == 200 and repeated.json() == {"status": "ended"}

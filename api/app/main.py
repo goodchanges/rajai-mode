@@ -9,6 +9,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from pydantic import JsonValue
 
 from app.alerts import polly
 from app.alerts.dispatcher import AlertDispatcher
@@ -21,6 +22,7 @@ from app.sources.base import TranscriptSource
 from app.sources.transcript_file import TranscriptFileSource
 from app.sources.vexa_live import VexaLiveSource
 from app.store import Store, get_store
+from app.summary import Summary, summarize_saved, summary_failure
 from app.vexa_client import VexaClient, VexaError
 
 logger = logging.getLogger(__name__)
@@ -220,6 +222,20 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             await runner.stop()
             meeting = await require_meeting(meeting.meeting_id, store)
         return {"status": meeting.status}
+
+    @app.post("/meetings/{meeting_id}/summary", response_model=Summary)
+    async def regenerate_summary(meeting: MeetingDep, store: StoreDep) -> dict[str, JsonValue]:
+        if meeting.status != "ended" or get_runner(meeting.meeting_id) is not None:
+            raise HTTPException(status_code=409, detail="Wait until the meeting has ended")
+        try:
+            summary = await summarize_saved(meeting, store)
+        except Exception as exc:  # noqa: BLE001 - Keep provider and validation details private.
+            error = summary_failure(meeting.meeting_id, exc)
+            # Preserve any previous successful summary if regeneration fails.
+            await store.update_meeting(meeting.meeting_id, summary_error=error)
+            raise HTTPException(status_code=502, detail=error) from None
+        await store.update_meeting(meeting.meeting_id, summary=summary, summary_error=None)
+        return summary
 
     @app.get("/meetings/{meeting_id}/transcript")
     async def get_transcript(

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app import main
+from app import bedrock, main
 from app.config import Settings
 from app.models import Meeting, WakeDecision
 from app.store.memory import MemoryStore
@@ -28,8 +28,24 @@ async def store(tmp_path: Path) -> MemoryStore:
 
 
 @pytest.fixture
+def converse(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    fake = AsyncMock(
+        return_value={
+            "tldr": "Sam checked readiness.",
+            "decisions": [],
+            "tasks_for_you": [],
+            "questions_for_you": [],
+            "deadlines": [],
+            "highlights": [],
+        }
+    )
+    monkeypatch.setattr(bedrock, "converse_tool", fake)
+    return fake
+
+
+@pytest.fixture
 async def client(
-    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch, converse: AsyncMock
 ) -> AsyncIterator[AsyncClient]:
     settings = Settings(API_KEY="test-key", FIXTURES_DIR=tmp_path, STORE="memory")
     monkeypatch.setattr(main, "get_settings", lambda: settings)
@@ -45,14 +61,19 @@ async def client(
         yield http
 
 
-async def test_start_zero_speed_runs_to_completion(client: AsyncClient) -> None:
+async def test_start_zero_speed_runs_to_completion(
+    client: AsyncClient, converse: AsyncMock
+) -> None:
     response = await client.post("/meetings/m/start?speed=0")
     assert response.status_code == 202
     assert response.json() == {"status": "live"}
     async with asyncio.timeout(3):
         while main.get_runner("m") is not None:
             await asyncio.sleep(0.01)
-    assert (await client.get("/meetings/m")).json()["status"] == "ended"
+    saved = (await client.get("/meetings/m")).json()
+    assert saved["status"] == "ended" and saved["summary_error"] is None
+    assert saved["summary"] == converse.return_value
+    converse.assert_awaited_once()
     lines = (await client.get("/meetings/m/transcript")).json()
     assert [line["text"] for line in lines] == ["Ready?"]
 
@@ -69,7 +90,38 @@ async def test_concurrent_start_and_stop(client: AsyncClient) -> None:
     assert (await client.get("/meetings/m/transcript")).json() == []
 
 
-@pytest.mark.parametrize("action", ["start", "stop", "im-in"])
+async def test_summary_failure_then_regeneration(
+    client: AsyncClient, converse: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = "/meetings/m/summary"
+    assert (await client.post(path)).status_code == 409
+    converse.assert_not_awaited()
+    converse.side_effect = RuntimeError("private transcript")
+    assert (await client.post("/meetings/m/start?speed=0")).status_code == 202
+    async with asyncio.timeout(3):
+        while main.get_runner("m") is not None:
+            await asyncio.sleep(0.01)
+    failed = (await client.get("/meetings/m")).json()
+    assert failed["status"] == "ended" and failed["ended_at"] and failed["error"] is None
+    assert failed["summary"] is None and "RuntimeError" in failed["summary_error"]
+
+    converse.side_effect = None
+    response = await client.post(path)
+    assert response.status_code == 200 and response.json() == converse.return_value
+    saved = (await client.get("/meetings/m")).json()
+    assert saved["summary"] == response.json() and saved["summary_error"] is None
+    assert saved["ended_at"] == failed["ended_at"]
+
+    converse.side_effect = RuntimeError("private transcript")
+    error = await client.post(path)
+    assert error.status_code == 502
+    retried = (await client.get("/meetings/m")).json()
+    assert retried["status"] == "ended" and retried["summary"] == saved["summary"]
+    assert error.json()["detail"] == retried["summary_error"] == failed["summary_error"]
+    assert "private transcript" not in error.text + caplog.text
+
+
+@pytest.mark.parametrize("action", ["start", "stop", "im-in", "summary"])
 async def test_api_key_and_ownership(client: AsyncClient, store: MemoryStore, action: str) -> None:
     assert (await client.post(f"/meetings/missing/{action}")).status_code == 404
     await store.update_meeting("m", user_id="other")
@@ -102,7 +154,7 @@ async def test_invalid_replay(
 
 
 async def test_start_dispatches_and_alert_detail(
-    client: AsyncClient, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, store: MemoryStore, monkeypatch: pytest.MonkeyPatch, converse: AsyncMock
 ) -> None:
     meeting_url = "https://meet.google.com/abc-defg-hij"
     await store.update_meeting("m", meeting_url=meeting_url, passcode="private")
@@ -121,6 +173,8 @@ async def test_start_dispatches_and_alert_detail(
             await asyncio.sleep(0.01)
 
     (alert,) = await store.list_alerts("m")
+    prompt = converse.await_args.args[2][0]["content"][0]["text"]
+    assert '"level": "call"' in prompt and '"quote": "Ready?"' in prompt
     audio.assert_awaited_once_with("m", alert.alert_id, "Sam, Someone asked. Join now.")
     path = f"/meetings/m/alerts/{alert.alert_id}"
     response = await client.get(path)

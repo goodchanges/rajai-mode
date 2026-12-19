@@ -16,6 +16,7 @@ from app.engine.noise import NoiseGate
 from app.models import Alert, Meeting, TranscriptLine, WakeDecision, utc_now
 from app.sources.base import TranscriptSource
 from app.store.base import Store
+from app.summary import summarize_saved, summary_failure
 
 logger = logging.getLogger(__name__)
 FLUSH_INTERVAL_S = 2.0
@@ -78,7 +79,7 @@ class MeetingRunner:
         clock_fn: Callable[[], datetime] = utc_now,
         *,
         on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
-        summary_hook: SummaryHook | None = None,
+        summary_hook: SummaryHook | None = summarize_saved,
     ) -> None:
         self.meeting = meeting
         self.source = source
@@ -99,6 +100,7 @@ class MeetingRunner:
         self._name_due: float | None = None
         self.skipped_checks = 0
         self._alerts: list[Alert] = []
+        self._recent_thumbs_down: list[dict[str, str]] = []
         self._deliveries: list[asyncio.Task[None]] = []
         self._stop_requested = asyncio.Event()
         self._stopped_locally = False
@@ -203,11 +205,7 @@ class MeetingRunner:
                 fields["summary"] = TypeAdapter(dict[str, JsonValue]).validate_python(summary)
                 fields["summary_error"] = None
             except Exception as exc:  # noqa: BLE001 - A summary must never prevent completion.
-                # Provider errors can contain private meeting text.
-                fields["summary_error"] = f"Summary generation failed ({type(exc).__name__})"
-                logger.warning(
-                    "Meeting %s summary skipped (%s)", self.meeting.meeting_id, type(exc).__name__
-                )
+                fields["summary_error"] = summary_failure(self.meeting.meeting_id, exc)
         await self.store.update_meeting(
             self.meeting.meeting_id, status="ended", ended_at=self._clock(), **fields
         )
@@ -244,6 +242,8 @@ class MeetingRunner:
             try:
                 # A failed history read must release a live bot just like a failed poll.
                 self._alerts = await self.store.list_alerts(self.meeting.meeting_id)
+                user = await self.store.get_user(self.meeting.user_id)
+                self._recent_thumbs_down = user.recent_thumbs_down[-10:]
                 lines = self.source.lines()
                 while (line := await self._next_line(lines, tasks)) is not None:
                     await queue.put(line)
@@ -300,7 +300,6 @@ class MeetingRunner:
             self._idle_due = self._name_due = None
         now_s = self._window[-1].end_s
         meeting = self.meeting
-        user = await self.store.get_user(meeting.user_id)
         try:
             decisions = await self.ai_checker.check(
                 display_name=meeting.display_name,
@@ -310,7 +309,7 @@ class MeetingRunner:
                 last_check_s=self._last_check_s,
                 last_check_seq=self._last_check_seq if meeting.source_kind == "live" else None,
                 alerts_sent=self._alerts.copy(),
-                recent_thumbs_down=user.recent_thumbs_down[-10:],
+                recent_thumbs_down=self._recent_thumbs_down,
             )
         except Exception as exc:  # noqa: BLE001 - Isolate all checker failures, including decoding.
             self.skipped_checks += 1

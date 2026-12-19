@@ -145,6 +145,7 @@ async def run_once(
         LoggingDispatcher(),
         settings,
         on_gate=trace.on_gate,
+        summary_hook=None,  # Only wake checks belong in this evaluation's usage totals.
     )
     with track_usage() as usage:
         await runner.run()

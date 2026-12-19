@@ -13,7 +13,7 @@ from app import bedrock
 from app.config import Settings
 from app.engine.ai_check import AiChecker, CheckTrace
 from app.engine.runner import Dispatcher, MeetingRunner, SummaryHook, get_runner
-from app.models import Alert, Level, Meeting, TranscriptLine, WakeDecision
+from app.models import Alert, Level, Meeting, TranscriptLine, User, WakeDecision
 from app.sources.base import TranscriptSource
 from app.sources.transcript_file import TranscriptFileSource
 from app.store.base import Store
@@ -103,6 +103,41 @@ async def test_instant_replay_checks_only_through_trigger_and_finishes_tail(tmp_
     assert [line.end_s for line in await store.get_transcript("m")] == ends
     meeting = await store.get_meeting("m")
     assert meeting and meeting.status == "ended" and meeting.ended_at == NOW
+
+
+async def test_startup_thumbs_down_reach_every_ai_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MemoryStore()
+    feedback = [
+        {"rule": "Updates", "quote": f"Example {i}", "reason": "Routine"} for i in range(12)
+    ]
+    await store.put_user(User(recent_thumbs_down=feedback))
+    get_user = AsyncMock(wraps=store.get_user)
+    monkeypatch.setattr(store, "get_user", get_user)
+    source = replay(tmp_path, (15, "First point."), (20, "Ayu, can you help?"), (21, "Last."))
+    original_lines = source.lines
+
+    async def lines() -> AsyncIterator[TranscriptLine]:
+        # A change before the first line must not replace the meeting's startup snapshot.
+        await store.put_user(User())
+        async for line in original_lines():
+            yield line
+
+    monkeypatch.setattr(source, "lines", lines)
+    converse = AsyncMock(return_value={"decisions": []})
+    checker = AiChecker(settings=Settings(_env_file=None, STORE="memory"), converse=converse)
+    check = AsyncMock(wraps=checker.check)
+    monkeypatch.setattr(checker, "check", check)
+    runner = await make_runner(store, source, checker)
+    await runner.run()
+
+    get_user.assert_awaited_once_with("demo")
+    assert check.await_count == converse.await_count == 3  # Periodic, addressed, final.
+    for request, call in zip(check.await_args_list, converse.await_args_list, strict=True):
+        assert request.kwargs["recent_thumbs_down"] == feedback[-10:]
+        prompt = call.args[2][0]["content"][0]["text"]
+        assert json.loads(prompt.splitlines()[0])["recent_thumbs_down"] == feedback[-10:]
 
 
 async def test_addressed_name_can_trigger_after_five_seconds(tmp_path: Path) -> None:
