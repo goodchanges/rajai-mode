@@ -52,7 +52,7 @@ def _client() -> Any:
         config=Config(
             connect_timeout=_TIMEOUT_S,
             read_timeout=_TIMEOUT_S,
-            retries={"total_max_attempts": 1},  # Only the explicit throttling retries below.
+            retries={"total_max_attempts": 1},  # Retries share the deadline below.
         ),
     )
 
@@ -104,9 +104,10 @@ def _request(
     return request
 
 
-async def _invoke(request: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """Return None only if Bedrock rejects tool use for this request."""
+async def _invoke(request: dict[str, Any], mode: str) -> list[dict[str, Any]] | None:
+    """Return None to advance to the next mode when tool use fails."""
     delays = iter((1, 2, 4))
+    retried_tool_output = False
     while True:
         try:
             return await asyncio.to_thread(_converse, request)
@@ -115,12 +116,23 @@ async def _invoke(request: dict[str, Any]) -> list[dict[str, Any]] | None:
             message = error.get("Message", "").casefold()
             if "explicit deny" in message or "service control policy" in message:
                 raise
-            if (
-                error["Code"] == "ValidationException"
-                and "tool" in message
-                and "toolConfig" in request
-            ):
-                return None
+            if "toolConfig" in request:
+                if error["Code"] == "ValidationException" and "tool" in message:
+                    return None
+                # Nova can emit malformed tool output even with a supported toolChoice.
+                if (
+                    error["Code"] == "ModelErrorException"
+                    and "invalid sequence as part of tooluse" in message
+                ):
+                    if retried_tool_output:
+                        return None
+                    retried_tool_output = True
+                    logger.warning(
+                        "Bedrock model %s returned invalid ToolUse output on path %s. Retrying once.",
+                        request["modelId"],
+                        mode,
+                    )
+                    continue
             if error["Code"] != "ThrottlingException":
                 raise
             delay = next(delays, None)
@@ -136,7 +148,10 @@ async def converse_tool(
     first = _MODES.index(_model_modes.get(model_id, "tool"))
     async with asyncio.timeout(_TIMEOUT_S):
         for mode in _MODES[first:]:
-            content = await _invoke(_request(model_id, system, messages, tool_spec, mode))
+            if mode != _MODES[first]:
+                logger.warning("Bedrock model %s falling back to Converse path %s", model_id, mode)
+            request = _request(model_id, system, messages, tool_spec, mode)
+            content = await _invoke(request, mode)
             if content is None:
                 continue
             if mode == "json":
@@ -151,8 +166,8 @@ async def converse_tool(
                         break
                 else:
                     continue  # The model ignored the tool choice.
-            if model_id not in _model_modes:
-                logger.info("Bedrock model %s uses Converse path %s", model_id, mode)
+            level = logging.DEBUG if _model_modes.get(model_id) == mode else logging.INFO
+            logger.log(level, "Bedrock model %s uses Converse path %s", model_id, mode)
             _model_modes[model_id] = mode
             return result
     raise ValueError("Bedrock returned no tool input")

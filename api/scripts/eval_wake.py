@@ -152,6 +152,12 @@ async def run_once(
     if finished is None or finished.status != "ended":
         reason = finished.error if finished else "meeting missing"
         raise RuntimeError(f"Replay failed after {usage.calls} calls: {reason}")
+    # A meeting can finish with missing decisions. Scoring those as misses would bias the eval.
+    if runner.skipped_checks:
+        unit = "check" if runner.skipped_checks == 1 else "checks"
+        raise RuntimeError(
+            f"Incomplete evaluation. Runner skipped {runner.skipped_checks} AI {unit}."
+        )
     alerts = {a.alert_id: a for a in await store.list_alerts(meeting.meeting_id)}
     if alerts.keys() != trace.admitted.keys():
         raise RuntimeError("Stored alerts and gate decisions disagree")

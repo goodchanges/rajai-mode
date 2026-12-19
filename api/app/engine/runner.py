@@ -3,9 +3,11 @@
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Protocol
+
+from pydantic import JsonValue, TypeAdapter
 
 from app.config import Settings
 from app.engine.ai_check import WINDOW_SECONDS, AiChecker
@@ -18,6 +20,9 @@ from app.store.base import Store
 logger = logging.getLogger(__name__)
 FLUSH_INTERVAL_S = 2.0
 _running: dict[str, "MeetingRunner"] = {}
+
+
+type SummaryHook = Callable[[Meeting, Store], Awaitable[dict[str, JsonValue]]]
 
 
 class Dispatcher(Protocol):
@@ -71,6 +76,7 @@ class MeetingRunner:
         clock_fn: Callable[[], datetime] = utc_now,
         *,
         on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
+        summary_hook: SummaryHook | None = None,
     ) -> None:
         self.meeting = meeting
         self.source = source
@@ -82,8 +88,10 @@ class MeetingRunner:
         self._matcher = NameMatcher(meeting.display_name, meeting.nicknames)
         self._gate = NoiseGate(settings.CALL_COOLDOWN_S)
         self._on_gate = on_gate
+        self._summary_hook = summary_hook
         self._window: deque[TranscriptLine] = deque()
         self._last_check_s = 0.0
+        self.skipped_checks = 0
         self._alerts: list[Alert] = []
         self._deliveries: list[asyncio.Task[None]] = []
         self._stop_requested = asyncio.Event()
@@ -149,8 +157,7 @@ class MeetingRunner:
                 )
                 return
 
-            # Day 3: generate the meeting summary from the fully persisted transcript here.
-            await self.store.update_meeting(meeting_id, status="ended", ended_at=self._clock())
+            await self._end_meeting()
         except Exception as exc:
             logger.exception("Meeting %s failed", meeting_id)
             cause = exc
@@ -164,6 +171,24 @@ class MeetingRunner:
                 logger.exception("Could not save failed status for meeting %s", meeting_id)
         finally:
             _running.pop(meeting_id, None)
+
+    async def _end_meeting(self) -> None:
+        """Run the optional summary hook only after the transcript and alerts are saved."""
+        fields: dict[str, object] = {}
+        if self._summary_hook is not None:
+            try:
+                summary = await self._summary_hook(self.meeting, self.store)
+                fields["summary"] = TypeAdapter(dict[str, JsonValue]).validate_python(summary)
+                fields["summary_error"] = None
+            except Exception as exc:  # noqa: BLE001 - A summary must never prevent completion.
+                # Provider errors can contain private meeting text.
+                fields["summary_error"] = f"Summary generation failed ({type(exc).__name__})"
+                logger.warning(
+                    "Meeting %s summary skipped (%s)", self.meeting.meeting_id, type(exc).__name__
+                )
+        await self.store.update_meeting(
+            self.meeting.meeting_id, status="ended", ended_at=self._clock(), **fields
+        )
 
     async def _finish_deliveries(self) -> None:
         results = await asyncio.gather(*self._deliveries, return_exceptions=True)
@@ -214,15 +239,26 @@ class MeetingRunner:
         now_s = self._window[-1].end_s
         meeting = self.meeting
         user = await self.store.get_user(meeting.user_id)
-        decisions = await self.ai_checker.check(
-            display_name=meeting.display_name,
-            nicknames=meeting.nicknames,
-            rules=meeting.rules,
-            window=list(self._window),
-            last_check_s=self._last_check_s,
-            alerts_sent=self._alerts.copy(),
-            recent_thumbs_down=user.recent_thumbs_down[-10:],
-        )
+        try:
+            decisions = await self.ai_checker.check(
+                display_name=meeting.display_name,
+                nicknames=meeting.nicknames,
+                rules=meeting.rules,
+                window=list(self._window),
+                last_check_s=self._last_check_s,
+                alerts_sent=self._alerts.copy(),
+                recent_thumbs_down=user.recent_thumbs_down[-10:],
+            )
+        except Exception as exc:  # noqa: BLE001 - Isolate all checker failures, including decoding.
+            self.skipped_checks += 1
+            logger.warning(
+                "Meeting %s skipped AI check at %.2fs (%s)",
+                meeting.meeting_id,
+                now_s,
+                type(exc).__name__,
+            )
+            decisions = []
+        # A skipped window is consumed. Do not recheck it on every subsequent line.
         self._last_check_s = now_s
         # Each admitted alert affects cooldown and deduplication for the next item.
         for decision in decisions:

@@ -11,6 +11,10 @@ from app.engine.ai_check import REPORT_DECISIONS
 
 MESSAGES = [{"role": "user", "content": [{"text": "Private transcript"}]}]
 SPEC = REPORT_DECISIONS
+INVALID_TOOL_SEQUENCE = (
+    "Model produced invalid sequence as part of ToolUse. "
+    "Please refer to the model tool use troubleshooting guide."
+)
 
 
 def response(*blocks: dict[str, Any]) -> dict[str, Any]:
@@ -54,6 +58,59 @@ async def test_named_tool_and_one_log_per_model(
     }
     assert len(caplog.records) == 2
     assert "Private transcript" not in caplog.text
+
+
+async def test_invalid_tool_sequence_retries_the_same_request_once(
+    converse: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    converse.side_effect = [
+        error("ModelErrorException", INVALID_TOOL_SEQUENCE),
+        converse.return_value,
+    ]
+    with bedrock.track_usage() as usage:
+        assert await invoke() == {"decisions": []}
+    first, retry = converse.call_args_list
+    assert first.kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": SPEC["name"]}}
+    assert first == retry
+    assert usage.calls == 2
+
+
+async def test_repeated_invalid_tool_sequence_falls_back_after_prior_success(
+    converse: Mock, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    caplog.set_level(logging.DEBUG, logger=bedrock.__name__)
+    assert await invoke() == {"decisions": []}
+    converse.reset_mock()
+
+    text = response({"text": 'Private response\n{"decisions":[]}'})
+    converse.side_effect = [
+        *[error("ModelErrorException", INVALID_TOOL_SEQUENCE) for _ in range(4)],
+        text,
+        text,
+    ]
+    with bedrock.track_usage() as usage:
+        assert await invoke() == {"decisions": []}
+    named, retry_named, any_tool, retry_any, plain = converse.call_args_list
+    assert usage.calls == 5
+    assert named.kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": SPEC["name"]}}
+    assert named == retry_named
+    assert any_tool.kwargs["toolConfig"]["toolChoice"] == {"any": {}}
+    assert any_tool == retry_any
+    assert "toolConfig" not in plain.kwargs
+    assert "JSON" in plain.kwargs["system"][0]["text"]
+
+    # The next call should reuse the new path without another INFO entry.
+    converse.reset_mock()
+    assert await invoke() == {"decisions": []}
+    assert converse.call_args_list == [plain]
+    info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert len(info) == 2
+    assert "test-model" in info[0] and "tool" in info[0].lower()
+    assert "test-model" in info[1] and "json" in info[1].lower()
+    assert "Private transcript" not in caplog.text
+    assert "Private response" not in caplog.text
 
 
 async def test_model_remembers_any_choice(converse: Mock) -> None:
@@ -119,6 +176,8 @@ async def test_throttle_backoff(
         ("ValidationException", "Tool rejected by explicit deny in a service control policy"),
         ("ValidationException", "Invalid model ID"),
         ("ServiceUnavailableException", "Unavailable"),
+        ("ModelErrorException", "ToolUse failed because the model is unavailable"),
+        ("ModelErrorException", "Model produced invalid sequence as part of text generation."),
     ],
 )
 async def test_unrelated_errors_do_not_trigger_fallback(

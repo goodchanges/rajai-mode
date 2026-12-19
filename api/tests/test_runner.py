@@ -3,15 +3,20 @@ import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from botocore.exceptions import ClientError
+from pydantic import JsonValue
 
+from app import bedrock
 from app.config import Settings
-from app.engine.runner import Dispatcher, MeetingRunner, get_runner
+from app.engine.ai_check import AiChecker
+from app.engine.runner import Dispatcher, MeetingRunner, SummaryHook, get_runner
 from app.models import Alert, Level, Meeting, TranscriptLine, WakeDecision
 from app.sources.base import TranscriptSource
 from app.sources.transcript_file import TranscriptFileSource
+from app.store.base import Store
 from app.store.memory import MemoryStore
 
 NOW = datetime(2026, 12, 18, tzinfo=UTC)
@@ -53,10 +58,11 @@ def replay(tmp_path: Path, *entries: tuple[float, str]) -> TranscriptFileSource:
 async def make_runner(
     store: MemoryStore,
     source: TranscriptSource,
-    checker: FakeAiChecker,
+    checker: FakeAiChecker | AiChecker,
     dispatcher: Dispatcher | None = None,
     *,
     on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
+    summary_hook: SummaryHook | None = None,
 ) -> MeetingRunner:
     meeting = Meeting(
         meeting_id="m", display_name="Ayush", nicknames=["Ayu"], source_kind="replay_transcript"
@@ -72,6 +78,7 @@ async def make_runner(
         settings,
         lambda: NOW,
         on_gate=on_gate,
+        summary_hook=summary_hook,
     )
 
 
@@ -209,16 +216,107 @@ async def test_same_check_decisions_are_gated_in_order_and_traced(tmp_path: Path
     ]
 
 
-async def test_failed_check_preserves_consumed_lines_and_marks_failed(tmp_path: Path) -> None:
+async def test_failed_check_skips_window_and_later_alert_still_fires(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     store = MemoryStore()
-    checker = FakeAiChecker(RuntimeError("Check failed"))
-    source = replay(tmp_path, (4, "First."), (15, "Second."), (18, "Third."))
+    checker = FakeAiChecker(
+        RuntimeError("private transcript"),
+        [wake("summary", "Launch", "We launch early.")],
+    )
+    source = replay(
+        tmp_path, (4, "First."), (15, "Second."), (18, "Third."), (30, "We launch early.")
+    )
     runner = await make_runner(store, source, checker)
     await runner.run()
+
     meeting = await store.get_meeting("m")
-    assert meeting and meeting.status == "failed"
+    assert meeting and meeting.status == "ended" and meeting.error is None
+    assert [line.seq for line in await store.get_transcript("m")] == [0, 1, 2, 3]
+    assert checker.checks == [(0, [4, 15]), (15, [4, 15, 18, 30])]
+    (alert,) = await store.list_alerts("m")
+    assert alert.rule == "Launch" and alert.at_s == 30
+    assert "AI check" in caplog.text and "15.00" in caplog.text
+    assert "private transcript" not in caplog.text
+
+
+async def test_persistent_nova_failure_skips_periodic_and_final_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    failure = ClientError(
+        {
+            "Error": {
+                "Code": "ModelErrorException",
+                "Message": "Model produced invalid sequence as part of ToolUse. "
+                "Please refer to the model tool use troubleshooting guide.",
+            }
+        },
+        "Converse",
+    )
+    client = Mock()
+    client.converse.side_effect = failure
+    monkeypatch.setattr(bedrock, "_client", lambda: client)
+    monkeypatch.setattr(bedrock, "_model_modes", {})
+    store = MemoryStore()
+    source = replay(tmp_path, (15, "Private speech."), (18, "Final words."))
+    checker = AiChecker(settings=Settings(_env_file=None, STORE="memory"))
+    runner = await make_runner(store, source, checker)
+    await runner.run()
+
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.ended_at == NOW
+    assert meeting.error is None and get_runner("m") is None
     assert [line.seq for line in await store.get_transcript("m")] == [0, 1]
     assert await store.list_alerts("m") == []
+    # Two windows each exhaust named tool, any tool and one text-only request.
+    assert client.converse.call_count == 10
+    assert runner.skipped_checks == 2
+    assert caplog.text.count("AI check") == 2
+    assert "Private speech" not in caplog.text and "Final words" not in caplog.text
+
+
+@pytest.mark.parametrize("fail_summary", [True, False])
+async def test_summary_hook_after_failed_final_check(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, fail_summary: bool
+) -> None:
+    store = MemoryStore()
+    checker = FakeAiChecker(TimeoutError("private check"))
+    source = replay(tmp_path, (2, "Short meeting."))
+
+    async def summary(meeting: Meeting, saved: Store) -> dict[str, JsonValue]:
+        assert checker.checks == [(0, [2])]
+        assert [line.seq for line in await saved.get_transcript(meeting.meeting_id)] == [0]
+        if fail_summary:
+            raise RuntimeError("private summary")
+        return {"tldr": "Short meeting."}
+
+    runner = await make_runner(store, source, checker, summary_hook=summary)
+    await runner.run()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.error is None
+    assert await store.list_alerts("m") == []
+    assert "AI check" in caplog.text
+    if fail_summary:
+        assert meeting.summary is None
+        assert meeting.summary_error and "RuntimeError" in meeting.summary_error
+        assert "summary" in caplog.text.lower()
+    else:
+        assert meeting.summary == {"tldr": "Short meeting."} and meeting.summary_error is None
+    assert "private" not in caplog.text + (meeting.summary_error or "")
+
+
+async def test_malformed_summary_cannot_break_final_write(tmp_path: Path) -> None:
+    store = MemoryStore()
+    runner = await make_runner(
+        store,
+        replay(tmp_path, (2, "Hi.")),
+        FakeAiChecker(),
+        summary_hook=AsyncMock(return_value={"tldr": object()}),
+    )
+    await runner.run()
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.summary is None
+    assert meeting.summary_error and "ValidationError" in meeting.summary_error
 
 
 class IdleSource:

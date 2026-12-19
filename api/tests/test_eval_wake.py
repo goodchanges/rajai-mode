@@ -92,11 +92,15 @@ async def test_missing_phrase_stops_before_bedrock(tmp_path: Path, sample: Mock)
     sample.assert_not_called()
 
 
-async def test_runtime_failure_aborts_subsequent_runs(sample: Mock) -> None:
+async def test_runtime_failure_aborts_subsequent_runs(
+    sample: Mock, capsys: pytest.CaptureFixture[str]
+) -> None:
     sample.side_effect = RuntimeError("Service unavailable")
-    with pytest.raises(RuntimeError, match="Service unavailable"):
+    with pytest.raises(RuntimeError, match="skipped 1 AI check"):
         await eval_wake.evaluate("sample", auto=False, runs=2, model=None)
     sample.assert_called_once()
+    report = capsys.readouterr().out
+    assert "MISSED" not in report and "Run 2/2" not in report
 
 
 async def test_two_same_window_calls_score_before_cooldown(
