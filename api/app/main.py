@@ -3,11 +3,13 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
 from uuid import uuid4
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import JsonValue
 
@@ -17,6 +19,7 @@ from app.alerts.dispatcher import AlertDispatcher
 from app.config import get_settings
 from app.engine.ai_check import AiChecker
 from app.engine.runner import MeetingRunner, get_runner, live_runner_active, stop_all_runners
+from app.health import deep_health
 from app.models import Alert, Meeting, Rule, TranscriptLine, User, utc_now
 from app.schemas import (
     AlertDetail,
@@ -36,7 +39,7 @@ from app.store import Store, get_store
 from app.summary import Summary, summarize_saved, summary_failure
 from app.vexa_client import VexaClient, VexaError
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"uvicorn.{__name__}")
 
 StoreDep = Annotated[Store, Depends(get_store)]
 
@@ -60,6 +63,28 @@ def replay_path(directory: Path, name: str | None) -> Path:
     return path
 
 
+async def fail_interrupted_meetings(store: Store) -> None:
+    now = utc_now()
+    cutoff = now - timedelta(minutes=2)
+    for candidate in await store.list_meetings("demo"):
+        if candidate.status not in {"joining", "live"}:
+            continue
+        # The dashboard index can lag a completed write. Re-read the base row.
+        meeting = await store.get_meeting(candidate.meeting_id)
+        if not meeting or meeting.user_id != "demo" or meeting.status not in {"joining", "live"}:
+            continue
+        since = meeting.status_since or meeting.joined_at or meeting.created_at
+        if since < cutoff and get_runner(meeting.meeting_id) is None:
+            await store.update_meeting(
+                meeting.meeting_id, status="failed", ended_at=now, error="The server restarted."
+            )
+            logger.warning(
+                "Meeting %s status=%s -> failed after server restart",
+                meeting.meeting_id,
+                meeting.status,
+            )
+
+
 def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
     settings = get_settings()
     vexa = vexa_client or VexaClient(settings)
@@ -72,6 +97,13 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
         if not settings.API_KEY:
             logger.warning("API_KEY is empty. API authentication is disabled.")
         async with aclosing(vexa):
+            store_factory = app.dependency_overrides.get(get_store, get_store)
+            try:
+                async with asyncio.timeout(15):
+                    await fail_interrupted_meetings(store_factory())
+            except (BotoCoreError, ClientError, TimeoutError) as exc:
+                # Leave the diagnostics available during a DynamoDB outage.
+                logger.error("Startup meeting recovery incomplete (%s)", type(exc).__name__)
             try:
                 yield
             finally:
@@ -81,9 +113,16 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
         request: Request,
         key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     ) -> None:
-        if not settings.API_KEY or request.scope["endpoint"] in (health, public_config):
+        endpoint = request.scope["endpoint"]
+        if endpoint in (health, public_config) or (
+            not settings.API_KEY and endpoint is not health_deep
+        ):
             return
-        if key is None or not compare_digest(key.encode(), settings.API_KEY.encode()):
+        if (
+            not settings.API_KEY
+            or key is None
+            or not compare_digest(key.encode(), settings.API_KEY.encode())
+        ):
             raise HTTPException(status_code=401, detail="Missing or invalid API key")
 
     app = FastAPI(
@@ -97,6 +136,11 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, bool]:
         return {"ok": True}
+
+    @app.get("/health/deep")
+    async def health_deep(store: StoreDep, response: Response) -> dict[str, bool]:
+        response.headers["Cache-Control"] = "no-store"
+        return await deep_health(settings, store, vexa)
 
     @app.get("/public-config")
     async def public_config() -> dict[str, str]:
@@ -119,7 +163,9 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             rules=rules,
             **body.model_dump(exclude={"rules"}),
         )
-        return await store.create_meeting(meeting)
+        saved = await store.create_meeting(meeting)
+        logger.info("Meeting %s status=%s", saved.meeting_id, saved.status)
+        return saved
 
     @app.get("/meetings")
     async def list_meetings(store: StoreDep, response: Response) -> list[DashboardMeeting]:
@@ -155,19 +201,32 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="Meeting is already running")
         return runner
 
-    async def start_live(meeting_id: str, store: Store) -> dict[str, str]:
+    async def start_live(requested: Meeting, store: Store) -> dict[str, str]:
+        meeting_id = requested.meeting_id
         # Reserve the single demo user's start/stop operations across the remote POST.
         async with live_lock:
-            if get_runner(meeting_id) is not None:
-                raise HTTPException(status_code=409, detail="Meeting is already running")
+            meeting = await require_meeting(meeting_id, store)
+            if meeting.status not in {"scheduled", "failed"} or get_runner(meeting_id) is not None:
+                return {"status": meeting.status}
+            # If the first POST failed while a second waited on the lock, the
+            # second is still a duplicate. A fresh Try again sees the saved failure.
+            if meeting.status == "failed" and (
+                requested.status != "failed" or requested.ended_at != meeting.ended_at
+            ):
+                return {"status": meeting.status}
             if live_runner_active():
                 raise HTTPException(status_code=409, detail="Another live meeting is running")
-            meeting = await require_meeting(meeting_id, store)
             if not meeting.meeting_url:
                 raise HTTPException(status_code=400, detail="Missing meeting URL")
             await store.update_meeting(
-                meeting_id, status="joining", error=None, ended_at=None, vexa_status=None
+                meeting_id,
+                status="joining",
+                status_since=utc_now(),
+                error=None,
+                ended_at=None,
+                vexa_status=None,
             )
+            logger.info("Meeting %s status=joining bot requested", meeting_id)
             try:
                 platform, native_id, raw = await vexa.request_bot(
                     meeting.meeting_url, meeting.passcode, meeting.bot_name
@@ -175,6 +234,11 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             except VexaError as exc:
                 await store.update_meeting(
                     meeting_id, status="failed", error=str(exc), ended_at=utc_now()
+                )
+                logger.warning(
+                    "Meeting %s status=failed bot request failed HTTP %s",
+                    meeting_id,
+                    exc.status_code,
                 )
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -185,9 +249,16 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                     native_meeting_id=native_id,
                     vexa_status=raw.get("status"),
                     status="live" if raw.get("status") == "active" else "joining",
+                    status_since=utc_now(),
                 )
                 if started is None:
                     raise HTTPException(status_code=404, detail="Meeting not found")
+                logger.info(
+                    "Meeting %s status=%s vexa_status=%s",
+                    meeting_id,
+                    started.status,
+                    started.vexa_status,
+                )
                 source = VexaLiveSource(started, vexa, store=store, leave_on_stop=True)
                 launch(started, source, store)
             except (Exception, asyncio.CancelledError):
@@ -197,7 +268,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                 except VexaError:
                     logger.error("Could not release bot for meeting %s", meeting_id)
                 raise
-            return {"status": "joining"}
+            return {"status": started.status}
 
     @app.post("/meetings/{meeting_id}/start", status_code=202)
     async def start_meeting(
@@ -210,8 +281,15 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                 status_code=400, detail="Audio replay is not supported; use replay_transcript"
             )
         if meeting.source_kind == "live":
-            return await start_live(meeting.meeting_id, store)
+            return await start_live(meeting, store)
         path = await asyncio.to_thread(replay_path, settings.FIXTURES_DIR, meeting.replay_name)
+        # Reserve the runner synchronously after the last await. A fast replay
+        # can already have finished by the time a duplicate start gets here.
+        meeting = await require_meeting(meeting.meeting_id, store)
+        if meeting.status not in {"scheduled", "failed"}:
+            return {"status": meeting.status}
+        if get_runner(meeting.meeting_id) is not None:
+            return {"status": "live"}
         source = TranscriptFileSource(meeting.meeting_id, path, speed=speed)
         launch(meeting, source, store)
         return {"status": "live"}
@@ -238,6 +316,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                 await runner.stop()
             else:
                 await store.update_meeting(meeting_id, status="ended", ended_at=utc_now())
+                logger.info("Meeting %s status=ended", meeting_id)
             return {"status": (await require_meeting(meeting_id, store)).status}
 
     @app.post("/meetings/{meeting_id}/im-in")

@@ -58,6 +58,7 @@ class Meeting(BaseModel):
     auto_mode: bool = Field(default_factory=lambda data: not data["rules"])
     start_at: AwareDatetime | None = None
     status: MeetingStatus = "scheduled"
+    status_since: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
     vexa_status: str | None = None
     t0: float | None = Field(default=None, allow_inf_nan=False)
     error: str | None = None

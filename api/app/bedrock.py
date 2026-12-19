@@ -12,7 +12,7 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 
 from app.config import get_settings
 
@@ -104,9 +104,22 @@ def _request(
     return request
 
 
-async def _invoke(request: dict[str, Any], mode: str) -> list[dict[str, Any]] | None:
+def transient_check_error(exc: Exception) -> str | None:
+    """Only expose known timeout and throttling codes, never provider messages."""
+    if isinstance(exc, (TimeoutError, ConnectTimeoutError, ReadTimeoutError)):
+        return type(exc).__name__
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code")
+        if code in {"ThrottlingException", "ModelTimeoutException", "RequestTimeout"}:
+            return code
+    return None
+
+
+async def _invoke(
+    request: dict[str, Any], mode: str, retry_throttling: bool
+) -> list[dict[str, Any]] | None:
     """Return None to advance to the next mode when tool use fails."""
-    delays = iter((1, 2, 4))
+    delays = iter((1, 2, 4) if retry_throttling else ())
     retried_tool_output = False
     while True:
         try:
@@ -142,7 +155,12 @@ async def _invoke(request: dict[str, Any], mode: str) -> list[dict[str, Any]] | 
 
 
 async def converse_tool(
-    model_id: str, system: str, messages: list[dict[str, Any]], tool_spec: dict[str, Any]
+    model_id: str,
+    system: str,
+    messages: list[dict[str, Any]],
+    tool_spec: dict[str, Any],
+    *,
+    retry_throttling: bool = True,
 ) -> dict[str, Any]:
     """Try named tool choice, any tool, then JSON under one overall deadline."""
     first = _MODES.index(_model_modes.get(model_id, "tool"))
@@ -151,7 +169,7 @@ async def converse_tool(
             if mode != _MODES[first]:
                 logger.warning("Bedrock model %s falling back to Converse path %s", model_id, mode)
             request = _request(model_id, system, messages, tool_spec, mode)
-            content = await _invoke(request, mode)
+            content = await _invoke(request, mode, retry_throttling)
             if content is None:
                 continue
             if mode == "json":

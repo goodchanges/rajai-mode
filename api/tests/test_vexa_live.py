@@ -1,11 +1,15 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from datetime import timedelta
+from unittest.mock import AsyncMock, call
 
 import httpx
 import pytest
 
 from app.config import Settings
+from app.engine.runner import MeetingRunner
 from app.models import Meeting, TranscriptLine
 from app.sources import vexa_live
 from app.sources.vexa_live import VexaLiveSource
@@ -55,6 +59,9 @@ async def test_rewritten_drafts_order_dedup_and_terminal_fetch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(vexa_live, "STATUS_POLL_S", 0)
+    admitted = meeting.created_at + timedelta(minutes=5)
+    clock = iter([admitted])
+    monkeypatch.setattr(vexa_live, "utc_now", lambda: next(clock))
     client, pending = snapshots
     store = MemoryStore()
     await store.create_meeting(meeting)
@@ -93,6 +100,7 @@ async def test_rewritten_drafts_order_dedup_and_terminal_fetch(
     saved = await store.get_meeting("m")
     assert saved and saved.vexa_status == "completed" and saved.t0 == EPOCH
     assert meeting.t0 == EPOCH and meeting.vexa_status == "completed"
+    assert saved.status_since == meeting.status_since == admitted
 
 
 async def test_stop_drains_buffer_and_wakes_long_poll(
@@ -164,3 +172,126 @@ async def test_malformed_segment_does_not_expose_speech_in_error(
     with pytest.raises(VexaError, match="completed segment") as error:
         await anext(source.lines())
     assert "private speech" not in str(error.value)
+
+
+@pytest.mark.parametrize("stop_fails", [False, True])
+async def test_host_never_admits_bot(
+    meeting: Meeting, monkeypatch: pytest.MonkeyPatch, stop_fails: bool
+) -> None:
+    assert vexa_live.ADMISSION_TIMEOUT_S == 600
+    monkeypatch.setattr(vexa_live, "ADMISSION_TIMEOUT_S", 0.01)
+    client = AsyncMock(spec=VexaClient)
+    client.get_transcript_snapshot.return_value = ([], "awaiting_admission")
+    client.get_meeting_status.return_value = "awaiting_admission"
+    if stop_fails:
+        client.stop_bot.side_effect = VexaError("Vexa unavailable")
+    store = MemoryStore()
+    await store.create_meeting(meeting)
+    runner = MeetingRunner(
+        meeting,
+        VexaLiveSource(meeting, client, store=store, leave_on_stop=True),
+        store,
+        AsyncMock(),
+        AsyncMock(),
+        Settings(_env_file=None, STORE="memory"),
+        summary_hook=None,
+    )
+    # The lobby deadline wakes capture even between ordinary two-second polls.
+    async with asyncio.timeout(1):
+        await runner.run()
+    client.stop_bot.assert_awaited_once_with("teams", "12345")
+    failed = await store.get_meeting(meeting.meeting_id)
+    assert failed and failed.status == "failed" and failed.ended_at
+    assert failed.error == "The host didn't let the notetaker in."
+
+
+async def test_vexa_retries_back_off_and_keep_confirmed_speech(
+    meeting: Meeting, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=vexa_live.logger.name)
+    first = segment(0, "Private speech")
+    last = segment(3, "Also private")
+    client = AsyncMock(spec=VexaClient)
+    client.get_transcript_snapshot.side_effect = [
+        ([first], "active"),
+        VexaError("HTTP 503"),
+        VexaError("Vexa timed out"),
+        ([first, last], "completed"),
+        ([first, last], "completed"),
+    ]
+    client.get_meeting_status.side_effect = [VexaError("HTTP 500"), "active"]
+    source = VexaLiveSource(meeting, client, poll_s=0)
+    wait = AsyncMock()
+    monkeypatch.setattr(source, "_wait", wait)
+    assert [line.text async for line in source.lines()] == ["Private speech", "Also private"]
+    # A successful status read resets the delay before the next outage.
+    assert [c for c in wait.await_args_list if c.args[0] > 0] == [call(1), call(1), call(2)]
+    assert caplog.text.count("Meeting m status=live") == 1
+    assert "Meeting m Vexa status=active" in caplog.text
+    assert "Meeting m Vexa status=completed" in caplog.text
+    assert "HTTP 503" in caplog.text and "Vexa polling recovered" in caplog.text
+    assert "private" not in caplog.text.lower()
+
+
+async def test_retry_budget_bounds_in_flight_call_and_final_fetch_still_runs(
+    meeting: Meeting, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert vexa_live.RETRY_WINDOW_S == 60
+    monkeypatch.setattr(vexa_live, "RETRY_WINDOW_S", 0.01)
+    client = AsyncMock(spec=VexaClient)
+    client.get_transcript_snapshot.side_effect = [
+        ([], "active"),
+        ([segment(0, "Last words")], "completed"),
+    ]
+
+    async def status(platform: str, native_id: str) -> str:
+        if client.get_meeting_status.await_count == 1:
+            raise VexaError("Disconnected")
+        if client.get_meeting_status.await_count == 2:
+            await asyncio.Event().wait()
+        return "completed"
+
+    client.get_meeting_status.side_effect = status
+    source = VexaLiveSource(meeting, client, leave_on_stop=True)
+    monkeypatch.setattr(source, "_wait", AsyncMock())
+    async with asyncio.timeout(1):
+        assert [line.text async for line in source.lines()] == ["Last words"]
+    client.stop_bot.assert_awaited_once_with("teams", "12345")
+    assert "Vexa retries exhausted" in caplog.text
+
+
+async def test_user_stop_interrupts_backoff(meeting: Meeting) -> None:
+    client = AsyncMock(spec=VexaClient)
+    client.get_transcript_snapshot.side_effect = [
+        ([segment(0, "First")], "active"),
+        ([segment(1, "Last")], "completed"),
+    ]
+    client.get_meeting_status.side_effect = [VexaError("HTTP 503"), "completed"]
+    source = VexaLiveSource(meeting, client, leave_on_stop=True)
+    async with asyncio.timeout(0.5):
+        lines = source.lines()
+        assert (await anext(lines)).text == "First"
+        await source.stop()
+        assert [line.text async for line in lines] == ["Last"]
+    client.stop_bot.assert_awaited_once()
+
+
+async def test_admission_cancels_lobby_deadline_before_slow_status_poll(
+    meeting: Meeting, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vexa_live, "ADMISSION_TIMEOUT_S", 0.01)
+    client = AsyncMock(spec=VexaClient)
+    meeting.vexa_status = "awaiting_admission"
+    client.get_transcript_snapshot.side_effect = [
+        ([], "active"),
+        ([segment(0, "Welcome")], "completed"),
+    ]
+
+    async def status(platform: str, native_id: str) -> str:
+        await asyncio.sleep(0.03)
+        return "completed"
+
+    client.get_meeting_status.side_effect = status
+    source = VexaLiveSource(meeting, client, leave_on_stop=True)
+    assert [line.text async for line in source.lines()] == ["Welcome"]
+    client.stop_bot.assert_not_awaited()

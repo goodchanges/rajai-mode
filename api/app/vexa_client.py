@@ -118,6 +118,12 @@ class VexaClient:
                 raise VexaError(message, code)
         raise VexaError(f"Vexa request failed (HTTP {code}).", code)
 
+    async def check_bots_status(self) -> None:
+        # collector/app.py:318-345. Empty lists are valid when no bot is running.
+        data = _object(await self._request("GET", "/bots/status"))
+        if not isinstance(data.get("running_bots", data.get("running")), list):
+            raise VexaError("Vexa returned an invalid bot status.")
+
     async def request_bot(
         self, meeting_url: str, passcode: str | None, bot_name: str, language: str = "en"
     ) -> tuple[str, str, dict[str, Any]]:

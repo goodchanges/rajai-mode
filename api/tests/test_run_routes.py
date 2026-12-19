@@ -73,6 +73,9 @@ async def test_start_zero_speed_runs_to_completion(
     saved = (await client.get("/meetings/m")).json()
     assert saved["status"] == "ended" and saved["summary_error"] is None
     assert saved["summary"] == converse.return_value
+    duplicate = await client.post("/meetings/m/start?speed=0")
+    assert duplicate.json() == {"status": "ended"}
+    assert main.get_runner("m") is None
     converse.assert_awaited_once()
     lines = (await client.get("/meetings/m/transcript")).json()
     assert [line["text"] for line in lines] == ["Ready?"]
@@ -80,7 +83,9 @@ async def test_start_zero_speed_runs_to_completion(
 
 async def test_concurrent_start_and_stop(client: AsyncClient) -> None:
     starts = await asyncio.gather(*(client.post("/meetings/m/start") for _ in range(2)))
-    assert sorted(response.status_code for response in starts) == [202, 409]
+    assert all(
+        response.status_code == 202 and response.json() == {"status": "live"} for response in starts
+    )
     async with asyncio.timeout(3):
         response = await client.post("/meetings/m/stop")
     assert response.status_code == 200

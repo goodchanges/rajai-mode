@@ -1,6 +1,8 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from unittest.mock import AsyncMock, Mock
 
@@ -159,9 +161,9 @@ async def test_live_start_and_idempotent_leave(
     client: httpx.AsyncClient, room: TeamsRoom, action: str
 ) -> None:
     starts = await asyncio.gather(*(client.post(f"{room.path}/start") for _ in range(2)))
-    accepted, conflict = sorted(starts, key=lambda response: response.status_code)
-    assert accepted.status_code == 202 and accepted.json() == {"status": "joining"}
-    assert conflict.status_code == 409 and room.starts == 1
+    assert all(response.status_code == 202 for response in starts)
+    assert all(response.json()["status"] in {"joining", "live"} for response in starts)
+    assert room.starts == 1
     live = await room.wait_for("live")
     assert (live.platform, live.native_meeting_id) == ("teams", NATIVE_ID)
     assert live.vexa_status == "active" and live.joined_at is None
@@ -223,6 +225,35 @@ async def test_spawn_failure_persists_error_without_runner(
     assert failed.error == response.json()["detail"]
     assert "speech-to-text" in failed.error
     assert main.get_runner(room.meeting_id) is None
+
+
+async def test_overlapping_failed_start_allows_a_later_explicit_retry(
+    client: httpx.AsyncClient, room: TeamsRoom, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    room.fail_start = True
+    # Both requests observe the original state before the first bot request.
+    read = room.store.get_meeting
+    ready = asyncio.Event()
+    snapshots = 0
+
+    async def read_together(meeting_id: str) -> Meeting | None:
+        nonlocal snapshots
+        meeting = await read(meeting_id)
+        snapshots += 1
+        if snapshots == 2:
+            ready.set()
+        await ready.wait()
+        return meeting
+
+    monkeypatch.setattr(room.store, "get_meeting", read_together)
+    async with asyncio.timeout(3):
+        starts = await asyncio.gather(*(client.post(f"{room.path}/start") for _ in range(2)))
+    assert sorted(response.status_code for response in starts) == [202, 502]
+    assert room.starts == 1
+    room.fail_start = False
+    assert (await client.post(f"{room.path}/start")).status_code == 202
+    await room.wait_for("live")
+    assert room.starts == 2
 
 
 async def test_failure_before_admission_stays_failed(
@@ -297,6 +328,7 @@ async def test_final_check_before_summary_when_live_capture_ends(
     if ending != "completed":
         room.delete_code = room.final_code = None
     if ending == "disconnect":
+        monkeypatch.setattr("app.sources.vexa_live.RETRY_WINDOW_S", 0.05)
         # The first transcript confirms admission. Even the first status poll can fail.
         monkeypatch.setattr(
             VexaClient, "get_meeting_status", AsyncMock(side_effect=VexaError("Disconnected"))
@@ -345,10 +377,11 @@ async def test_stop_after_api_restart(
 async def test_resume_existing_bot_uses_saved_clock_and_sequence(
     client: httpx.AsyncClient, room: TeamsRoom
 ) -> None:
+    # Explicitly retry a failed join for which Vexa still has a bot.
     room.existing_bot = True
     await room.store.update_meeting(
         room.meeting_id,
-        status="live",
+        status="failed",
         platform="teams",
         native_meeting_id=NATIVE_ID,
         t0=FINAL["start"] - 10,
@@ -427,3 +460,61 @@ async def test_poll_error_releases_live_bot(client: httpx.AsyncClient, room: Tea
     failed = await room.wait_for("failed")
     assert failed.error and "500" in failed.error
     assert room.deletes == 1
+
+
+async def test_startup_only_fails_stale_interrupted_meetings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 19, 15, 0, tzinfo=UTC)
+    old = now - timedelta(hours=1)
+    recent = now - timedelta(minutes=2)
+    monkeypatch.setattr(main, "utc_now", lambda: now)
+    monkeypatch.setattr(main, "get_settings", lambda: Settings(_env_file=None, API_KEY="test"))
+    store = MemoryStore()
+    for mid, status, since in [
+        ("lobby", "joining", old),
+        ("legacy", "live", None),
+        ("fresh", "joining", recent),
+        ("admitted", "live", recent),
+        ("finished", "ended", old),
+        ("planned", "scheduled", old),
+        ("ignored", "cancelled", old),
+        ("failed", "failed", old),
+    ]:
+        await store.create_meeting(
+            Meeting(
+                meeting_id=mid,
+                display_name="Sam",
+                created_at=old,
+                status=status,
+                status_since=since,
+            )
+        )
+    before = await store.list_meetings("demo")
+    app = main.create_app()
+    app.dependency_overrides[main.get_store] = lambda: store
+    async with app.router.lifespan_context(app):
+        for original in before:
+            after = await store.get_meeting(original.meeting_id)
+            assert main.get_runner(original.meeting_id) is None
+            if original.meeting_id in {"lobby", "legacy"}:
+                assert after.status == "failed" and after.error == "The server restarted."
+                assert after.ended_at == now
+            else:
+                assert after == original
+
+
+async def test_double_start_after_active_or_ended_does_not_request_bot(
+    client: httpx.AsyncClient, room: TeamsRoom, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    assert (await client.post(f"{room.path}/start")).status_code == 202
+    live = await room.wait_for("live")
+    assert live.status_since and live.status_since >= live.created_at
+    assert (await client.post(f"{room.path}/start")).json() == {"status": "live"}
+    await assert_leave_once(client, room, "stop")
+    assert (await client.post(f"{room.path}/start")).json() == {"status": "ended"}
+    assert room.starts == 1
+    messages = [record.message for record in caplog.records if room.meeting_id in record.message]
+    assert sum("bot requested" in line for line in messages) == 1
+    assert all("link-code" not in line and FINAL["text"] not in line for line in messages)

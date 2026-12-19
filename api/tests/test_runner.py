@@ -1,12 +1,13 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 from pydantic import JsonValue
 
 from app import bedrock
@@ -376,6 +377,92 @@ async def test_failed_check_skips_window_and_later_alert_still_fires(
     assert alert.rule == "Launch" and alert.at_s == 30
     assert "AI check" in caplog.text and "15.00" in caplog.text
     assert "private transcript" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ClientError({"Error": {"Code": "ThrottlingException", "Message": "Private"}}, "Converse"),
+        ClientError({"Error": {"Code": "ModelTimeoutException", "Message": "Private"}}, "Converse"),
+        ReadTimeoutError(endpoint_url="Private"),
+        TimeoutError("Private"),
+    ],
+)
+async def test_transient_bedrock_error_rechecks_speech_at_next_tick(
+    failure: Exception,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    quote = "Private budget cut."
+    decision = wake("summary", "Private rule", quote)
+    tool = {"name": "report_decisions", "input": {"decisions": [decision.model_dump()]}}
+    client = Mock()
+    client.converse.side_effect = [
+        failure,
+        {"output": {"message": {"content": [{"toolUse": tool}]}}},
+    ]
+    monkeypatch.setattr(bedrock, "_client", lambda: client)
+    monkeypatch.setattr(bedrock, "_model_modes", {})
+    traces: list[CheckTrace] = []
+    checker = AiChecker(settings=Settings(_env_file=None, STORE="memory"), on_check=traces.append)
+    store = MemoryStore()
+    source = replay(tmp_path, (15, quote), (16, "More discussion."), (30, "Next topic."))
+    runner = await make_runner(store, source, checker)
+
+    await runner.run()
+
+    assert runner.skipped_checks == 1 and client.converse.call_count == 2
+    (retry,) = traces
+    assert retry.at_s == 30 and retry.new_seqs == {0, 1, 2}
+    (alert,) = await store.list_alerts("m")
+    assert alert.quote == quote and alert.at_s == 30
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.error is None
+    code = (
+        failure.response["Error"]["Code"]
+        if isinstance(failure, ClientError)
+        else type(failure).__name__
+    )
+    assert "Meeting m AI check at 15.00s decision=skipped latency_ms=" in caplog.text
+    assert f"error={code}" in caplog.text
+    assert "Meeting m AI check at 30.00s decision=summary latency_ms=" in caplog.text
+    assert (
+        f"Meeting m alert={alert.alert_id} level=summary at_s=30.00 delivery=summary_only"
+        in caplog.text
+    )
+    assert "Meeting m status=live" in caplog.text and "Meeting m status=ended" in caplog.text
+    assert "Private" not in caplog.text and decision.reason not in caplog.text
+
+
+async def test_idle_live_timeout_retries_once_after_delay_without_new_speech(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr("app.engine.runner.LIVE_IDLE_S", 0.04)
+    source, checker = PausedSource(), FakeAiChecker(TimeoutError())
+    runner = await make_runner(MemoryStore(), source, checker, live=True)
+    async with asyncio.timeout(3):
+        assert runner.start()
+        try:
+            await source.say(1, 2, "Private speech.")
+            await asyncio.sleep(0.2)
+            assert checker.checks == [(0, [2]), (0, [2])]
+        finally:
+            await runner.stop()
+    assert runner.skipped_checks == 1
+    assert caplog.text.count("Meeting m AI check") == 2
+    assert "decision=none latency_ms=" in caplog.text and "Private" not in caplog.text
+
+
+async def test_repeated_timeout_at_eof_still_ends_meeting(tmp_path: Path) -> None:
+    store, checker = MemoryStore(), FakeAiChecker(TimeoutError(), TimeoutError())
+    runner = await make_runner(store, replay(tmp_path, (15, "Final request.")), checker)
+    await runner.run()
+    assert checker.checks == [(0, [15]), (0, [15])]
+    meeting = await store.get_meeting("m")
+    assert meeting and meeting.status == "ended" and meeting.error is None
 
 
 async def test_persistent_nova_failure_skips_periodic_and_final_checks(

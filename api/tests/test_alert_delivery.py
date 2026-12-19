@@ -50,7 +50,9 @@ async def test_push_finishes_before_polly(
     meeting: Meeting,
     level: Level,
     urgent: bool,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.INFO)
     alert = make_alert(level)
     await store.put_alert(alert)
     audio = AsyncMock(return_value="alerts/m/a.mp3")
@@ -91,6 +93,10 @@ async def test_push_finishes_before_polly(
         "push_sent": 1,
         "failures": ["push 1: RuntimeError", "push 2: gone"],
     }
+    assert "Meeting m alert=a delivery push_sent=1 audio_saved=True" in caplog.text
+    assert "push 1: RuntimeError" in caplog.text and "push 2: gone" in caplog.text
+    for private in (alert.quote, alert.reason, "private push URL", "https://push.test/"):
+        assert private not in caplog.text
     assert (await store.get_user("sam")).push_subscriptions == [
         {"endpoint": "https://push.test/0"},
         {"endpoint": "https://push.test/2"},
@@ -112,7 +118,7 @@ async def test_audio_error_does_not_block_push(
 
     async def fail_audio(meeting_id: str, alert_id: str, message: str) -> str:
         assert push.await_count == 3
-        assert "Alert a push_sent=3 creation_to_push_ms=125" in caplog.messages
+        assert "Meeting m alert=a push_sent=3 creation_to_push_ms=125" in caplog.messages
         raise OSError("private")
 
     monkeypatch.setattr(polly, "save_alert_audio", fail_audio)
@@ -121,11 +127,14 @@ async def test_audio_error_does_not_block_push(
     saved = await store.get_alert("m", "a")
     assert saved and saved.audio_key is None
     assert saved.delivery_results == {"push_sent": 3, "failures": ["audio: OSError"]}
+    assert "Meeting m alert=a delivery push_sent=3 audio_saved=False" in caplog.text
+    assert "audio: OSError" in caplog.text and "private" not in caplog.text
 
 
 async def test_audio_without_subscriptions(
-    monkeypatch: pytest.MonkeyPatch, meeting: Meeting
+    monkeypatch: pytest.MonkeyPatch, meeting: Meeting, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
     store = MemoryStore()
     alert = make_alert("call")
     await store.put_alert(alert)
@@ -134,6 +143,7 @@ async def test_audio_without_subscriptions(
     saved = await store.get_alert("m", "a")
     assert saved and saved.audio_key == "alerts/m/a.mp3"
     assert saved.delivery_results == {"push_sent": 0, "failures": []}
+    assert "Meeting m alert=a delivery push_sent=0 audio_saved=True failures=[]" in caplog.messages
 
 
 async def test_renewed_device_and_feedback_survive_cleanup(

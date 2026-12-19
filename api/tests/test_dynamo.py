@@ -1,15 +1,19 @@
 import re
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import boto3
 import pytest
+from httpx import ASGITransport, AsyncClient
 from moto import mock_aws
 
 from app.config import Settings
+from app.main import create_app
 from app.models import Alert, Meeting, Rule, TranscriptLine, User
+from app.store import get_store
 from app.store.dynamo import DynamoStore
+from scripts import reset_demo
 
 
 @pytest.fixture
@@ -153,3 +157,86 @@ async def test_user_default_and_history_cap(store: DynamoStore) -> None:
     restored = await store.get_user("new")
     assert restored.push_subscriptions == user.push_subscriptions
     assert restored.recent_thumbs_down == entries[-20:]
+
+
+async def test_reset_demo_preview_and_delete_only_owned_rows(
+    store: DynamoStore, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(reset_demo, "get_settings", lambda: store._settings)
+    user = User(
+        push_subscriptions=[{"endpoint": "private-push-url"}],
+        recent_thumbs_down=[{"rule": "Call", "quote": "Sam?", "reason": "Question"}],
+    )
+    await store.put_user(user)
+    for mid in ("first", "second", "other"):
+        await store.create_meeting(
+            Meeting(
+                meeting_id=mid, display_name="Sam", user_id="other" if mid == "other" else "demo"
+            )
+        )
+        await store.append_transcript_lines(
+            [
+                TranscriptLine(
+                    meeting_id=mid, seq=i, text="private" * 26000, start_s=i, end_s=i + 1
+                )
+                for i in range(7)
+            ]
+        )
+        await store.put_alert(
+            Alert(meeting_id=mid, level="call", rule="r", reason="ask", quote="Sam?", at_s=1)
+        )
+
+    assert reset_demo.main([]) == 0
+    preview = capsys.readouterr().out
+    assert "Would delete 2 meetings, 14 transcript lines and 2 alerts" in preview
+    assert "private" not in preview
+    assert len(await store.list_meetings("demo")) == 2
+    assert len(await store.get_transcript("first")) == 7
+    assert await store.count_alerts("second") == 1
+    with pytest.raises(SystemExit):
+        reset_demo.main(["--y"])
+    assert reset_demo.main(["--yes"]) == 0
+    assert await store.list_meetings("demo") == []
+    for mid in ("first", "second"):
+        assert await store.get_transcript(mid) == []
+        assert await store.list_alerts(mid) == []
+    assert await store.get_meeting("other")
+    assert len(await store.get_transcript("other")) == 7
+    assert await store.count_alerts("other") == 1
+    assert await store.get_user("demo") == user
+    assert reset_demo.main(["--yes"]) == 0
+    assert "Deleted 0 meetings" in capsys.readouterr().out
+
+
+async def test_ist_meeting_round_trip(store: DynamoStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.schemas.utc_now", lambda: datetime(2026, 12, 19, 15, 0, tzinfo=UTC))
+    monkeypatch.setattr("app.main.get_settings", lambda: Settings(_env_file=None, API_KEY="key"))
+    app = create_app()
+    app.dependency_overrides[get_store] = lambda: store
+    ist = "2026-12-19T21:15:00+05:30"
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers={"X-API-Key": "key"}
+        ) as client,
+    ):
+        created = await client.post(
+            "/meetings",
+            json={
+                "display_name": "Sam",
+                "meeting_url": "https://teams.live.com/meet/123456789",
+                "start_at": ist,
+            },
+        )
+        assert created.status_code == 201
+        mid = created.json()["meeting_id"]
+        raw = store._table(store._settings.TABLE_MEETINGS).get_item(Key={"meeting_id": mid})["Item"]
+        assert raw["start_at"] == "2026-12-19T15:45:00Z"
+        dashboard = (await client.get("/meetings")).json()[0]
+        detail = (await client.get(f"/meetings/{mid}")).json()
+        for data in (created.json(), dashboard, detail):
+            assert data["start_at"] == raw["start_at"]
+            local = datetime.fromisoformat(data["start_at"]).astimezone(
+                timezone(timedelta(hours=5, minutes=30))
+            )
+            assert local.isoformat() == ist

@@ -34,7 +34,8 @@ class AlertDispatcher:
         if alert is not None and "sent" in results:
             # Measure push completion before expired-device cleanup or audio generation.
             logger.info(
-                "Alert %s push_sent=%d creation_to_push_ms=%.0f",
+                "Meeting %s alert=%s push_sent=%d creation_to_push_ms=%.0f",
+                alert.meeting_id,
                 alert.alert_id,
                 results.count("sent"),
                 (utc_now() - alert.created_at).total_seconds() * 1000,
@@ -72,15 +73,24 @@ class AlertDispatcher:
             f"push {i}: {status}" for i, status in enumerate(results, 1) if status != "sent"
         )
 
+        audio_saved = False
         message = f"{meeting.display_name}, {alert.reason} Join now."
         try:
             key = await polly.save_alert_audio(meeting_id, alert_id, message)
             await self.store.update_alert(meeting_id, alert_id, audio_key=key)
+            audio_saved = True
         except polly.AUDIO_ERRORS as exc:
             failures.append(f"audio: {type(exc).__name__}")
 
-        if failures:
-            logger.warning("Alert %s delivery issues: %s", alert_id, failures)
+        logger.log(
+            logging.WARNING if failures else logging.INFO,
+            "Meeting %s alert=%s delivery push_sent=%d audio_saved=%s failures=%s",
+            meeting_id,
+            alert_id,
+            results.count("sent"),
+            audio_saved,
+            failures,
+        )
         await self.store.update_alert(
             meeting_id,
             alert_id,

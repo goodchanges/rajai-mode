@@ -4,6 +4,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from pydantic import ValidationError
@@ -160,7 +161,8 @@ class AiChecker:
         on_check: Callable[[CheckTrace], None] | None = None,
     ) -> None:
         self._model_id = (settings or get_settings()).BEDROCK_FAST_MODEL_ID
-        self._converse = converse or bedrock.converse_tool
+        # Let the runner retry on the next tick without blocking transcript processing.
+        self._converse = converse or partial(bedrock.converse_tool, retry_throttling=False)
         self._on_check = on_check
 
     async def check(
