@@ -15,8 +15,8 @@ On a cold winter morning, an early call with a US or EU team can mean getting up
 1. **Set up the meeting.** Enable alerts in **Settings**. In **New meeting**, paste the Teams link and enter your name, nicknames and any passcode.
 2. **Write your rules.** Try “Notify me if the client talks about budget.” Choose **Call me**, **Notify me** or **Summary only** for each rule, or leave the list empty for automatic checks.
 3. **Send the bot.** Tap **Join now**. The meeting page opens while the notetaker waits for the host.
-4. **Go back to sleep.** Tap **Going to sleep: arm the alarm** to enter **Bedside mode**. Leave the app open and the screen awake. A call starts a looping alarm. A notification plays a short chime. Both play the voice message automatically when ready. Summary-only items stay silent. A locked phone can only play its normal push notification sound.
-5. **Join when needed.** Check the quote to see what the team needs. One tap on **Join meeting** opens the link. Once inside, tap **I'm in** to dismiss the notetaker.
+4. **Go back to sleep.** Tap **Going to sleep: arm the alarm** to enter **Bedside mode**. Leave the app open and the screen awake. A call starts a looping alarm. A notification plays a short chime. For either alert, the app checks for a voice message for up to 30 seconds and tries to play it automatically. Summary-only items stay silent. A locked phone can only play its normal push notification sound.
+5. **Join when needed.** Check the quote to see what the team needs. On a call alert, tap **Join meeting** to open the link. Once inside, tap **I'm in** to dismiss the notetaker.
 6. **Catch up.** Review the summary, decisions, deadlines, tasks and questions for you. Expand the transcript for context.
 
 ## Honest by design
@@ -78,7 +78,7 @@ flowchart LR
 
 **Rules and evidence.** Every 15 seconds of meeting time, the [runner](api/app/engine/runner.py) asks Bedrock to apply the plain-language rules to new speech. After six seconds of silence, it also checks any pending live lines. The [checker](api/app/engine/ai_check.py) accepts up to three decisions per check and rejects quotes that lack an exact or close match in the new lines.
 
-**Noise control.** The [filter](api/app/engine/noise.py) suppresses repeated rules for 90 seconds and near-duplicate quotes for 120 seconds. A second call within five minutes becomes a notification. You can rate each alert. At the next meeting, the checker receives up to ten recent thumbs-down examples.
+**Noise control.** For calls and notifications, the [filter](api/app/engine/noise.py) suppresses repeated rules for 90 seconds and near-duplicate quotes for 120 seconds. A second call within five minutes becomes a notification. You can rate each alert. At the next meeting, the checker receives up to ten recent thumbs-down examples.
 
 ### What the replay caught
 
@@ -141,7 +141,7 @@ if ($LASTEXITCODE -ne 0) { throw "Stack creation failed" }
 
 - **Join now only.** Future scheduling is unavailable. The host must admit the bot. After ten minutes in the lobby, the app requests a stop and marks the join as failed.
 - **Meeting support.** We tested English meetings on Microsoft Teams. Vexa also supports Zoom and Google Meet. We haven’t tested Zoom. Google Meet blocked the signed-out bot in meetings hosted by personal Gmail accounts.
-- **Phone behavior.** “Call me” uses Web Push and an alarm. It places no phone call. iOS and browser restrictions limit a locked phone to the usual notification sound, subject to device settings. Keep the app open, awake and armed in Bedside mode for automatic alarm and voice playback.
+- **Phone behavior.** “Call me” uses Web Push and an alarm. It places no phone call. iOS and browser restrictions limit a locked phone to the usual notification sound, subject to device settings. Keep the app open, awake and armed in Bedside mode for automatic alarm and voice playback. If the browser blocks playback, choose **Tap to hear the alert**.
 - **Bot limits.** The two-vCPU, 8 GiB server runs one meeting bot at a time. The bot cannot show a photo tile or post in meeting chat.
 - **Shared demo account.** There is no sign-in. Anyone with the public app URL can read meetings and control the bot. Use a demonstration meeting with everyone's consent. [Vexa diagnostics can retain audio](docs/stt-check.md#vexa-v01228-source-evidence).
 
@@ -154,4 +154,4 @@ if ($LASTEXITCODE -ne 0) { throw "Stack creation failed" }
 
 ## Licence
 
-This repository does not currently include a licence.
+MIT, see [LICENSE](LICENSE)
