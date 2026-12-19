@@ -147,9 +147,11 @@ export default function AlertView({ path, meetingPath }: { path: string; meeting
         {alert.meeting_url && platform && (
           <JoinActions url={alert.meeting_url} meetingPath={meetingPath} stopAudio={() => player.current?.stop()} />
         )}
-        {alert.audio_url ? (
-          <VoicePlayer ref={player} url={alert.audio_url} urgent={urgent} />
-        ) : (
+        {alert.level !== "summary" && (
+          <VoicePlayer ref={player} url={alert.audio_url} urgent={urgent}
+            reason={alert.reason} quote={alert.quote} />
+        )}
+        {!alert.audio_url && (
           <p role="status" className="note text-center">
             {preparingAudio ? "Preparing voice message…" : "Voice message unavailable."}
           </p>
