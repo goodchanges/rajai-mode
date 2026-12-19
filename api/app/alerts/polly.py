@@ -19,7 +19,7 @@ AUDIO_ERRORS = (BotoCoreError, ClientError, OSError, ValueError, RuntimeError)
 @lru_cache
 def _client(service: str) -> Any:
     session = boto3.Session(region_name=get_settings().AWS_REGION)
-    # Bound the time to a push if synthesis fails. Only retry Polly via Raveena.
+    # Bound how long the alert page waits for audio. Only retry Polly via Raveena.
     config = Config(
         connect_timeout=3,
         read_timeout=5,

@@ -32,6 +32,7 @@ function meetingTime(seconds: number) {
 export default function AlertView({ path, meetingPath }: { path: string; meetingPath: string }) {
   const [alert, setAlert] = useState<MeetingAlert | null>(null);
   const [error, setError] = useState("");
+  const [audioTimedOut, setAudioTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const player = useRef<{ stop: () => void }>(null);
 
@@ -62,6 +63,43 @@ export default function AlertView({ path, meetingPath }: { path: string; meeting
       controller.abort();
     };
   }, [path, attempt]);
+
+  // Summary-only alerts have no push or voice delivery.
+  const preparingAudio = alert && alert.level !== "summary" && !alert.audio_url && !audioTimedOut;
+
+  useEffect(() => {
+    if (!preparingAudio) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setAudioTimedOut(true);
+    }, 30000);
+    const timer = window.setInterval(async () => {
+      if (pending || signal.aborted) return;
+      pending = true;
+      try {
+        const response = await fetch(path, { signal, cache: "no-store" });
+        if (!response.ok) return;
+        const { audio_url }: MeetingAlert = await response.json();
+        if (audio_url && !signal.aborted) {
+          setAlert((current) => current && { ...current, audio_url });
+        }
+      } catch {
+        // Keep the alert usable and retry transient failures on the next tick.
+      } finally {
+        pending = false;
+      }
+    }, 2000);
+
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [path, preparingAudio]);
 
   if (error) {
     return (
@@ -112,7 +150,9 @@ export default function AlertView({ path, meetingPath }: { path: string; meeting
         {alert.audio_url ? (
           <VoicePlayer ref={player} url={alert.audio_url} urgent={urgent} />
         ) : (
-          <p className="note text-center">Voice message unavailable.</p>
+          <p role="status" className="note text-center">
+            {preparingAudio ? "Preparing voice message…" : "Voice message unavailable."}
+          </p>
         )}
       </div>
       <Feedback path={path} saved={alert.feedback} />

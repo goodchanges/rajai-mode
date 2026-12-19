@@ -1,10 +1,12 @@
 import asyncio
+import logging
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import JsonValue
 
-from app.alerts import polly, webpush
+from app.alerts import dispatcher, polly, webpush
 from app.alerts.dispatcher import AlertDispatcher
 from app.config import Settings
 from app.models import Alert, Level, Meeting, User
@@ -42,7 +44,7 @@ def make_alert(level: Level) -> Alert:
 
 
 @pytest.mark.parametrize("level, urgent", [("call", True), ("notify", False)])
-async def test_delivery(
+async def test_push_finishes_before_polly(
     monkeypatch: pytest.MonkeyPatch,
     store: MemoryStore,
     meeting: Meeting,
@@ -57,7 +59,7 @@ async def test_delivery(
 
     async def send(subscription: webpush.Subscription, payload: dict[str, JsonValue]) -> str:
         saved = await store.get_alert("m", "a")
-        assert saved and saved.audio_key == "alerts/m/a.mp3"
+        assert saved and saved.audio_key is None
         assert payload == {
             "title": "Rajai Mode: you're needed",
             "body": alert.reason,
@@ -74,6 +76,8 @@ async def test_delivery(
         if endpoint == "https://push.test/1":
             return "gone"
         await store.update_alert("m", "a", feedback="down")
+        await asyncio.sleep(0)  # Give any concurrent synthesis task a chance to run.
+        audio.assert_not_called()
         return "sent"
 
     monkeypatch.setattr(webpush, "send_push", send)
@@ -94,16 +98,27 @@ async def test_delivery(
 
 
 async def test_audio_error_does_not_block_push(
-    monkeypatch: pytest.MonkeyPatch, store: MemoryStore, meeting: Meeting
+    monkeypatch: pytest.MonkeyPatch,
+    store: MemoryStore,
+    meeting: Meeting,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     alert = make_alert("notify")
     await store.put_alert(alert)
-    monkeypatch.setattr(polly, "save_alert_audio", AsyncMock(side_effect=OSError("private")))
     push = AsyncMock(return_value="sent")
+    caplog.set_level(logging.INFO)
+    sent_at = alert.created_at + timedelta(milliseconds=125)
+    monkeypatch.setattr(dispatcher, "utc_now", lambda: sent_at)
+
+    async def fail_audio(meeting_id: str, alert_id: str, message: str) -> str:
+        assert push.await_count == 3
+        assert "Alert a push_sent=3 creation_to_push_ms=125" in caplog.messages
+        raise OSError("private")
+
+    monkeypatch.setattr(polly, "save_alert_audio", fail_audio)
     monkeypatch.setattr(webpush, "send_push", push)
     await AlertDispatcher(store).dispatch(meeting, alert)
     saved = await store.get_alert("m", "a")
-    assert push.await_count == 3
     assert saved and saved.audio_key is None
     assert saved.delivery_results == {"push_sent": 3, "failures": ["audio: OSError"]}
 
