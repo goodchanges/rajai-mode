@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 // Loop a pair of short, gently faded tones without relying on background timers.
 function startAlarm(context: AudioContext) {
@@ -22,7 +22,13 @@ function startAlarm(context: AudioContext) {
 
 type Playback = { voice: HTMLAudioElement; alarm?: AudioContext };
 
-export default function VoicePlayer({ url, urgent }: { url: string; urgent: boolean }) {
+type Props = {
+  url: string;
+  urgent: boolean;
+  ref: Ref<{ stop: () => void }>;
+};
+
+export default function VoicePlayer({ url, urgent, ref }: Props) {
   const playback = useRef<Playback | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState(false);
@@ -35,6 +41,8 @@ export default function VoicePlayer({ url, urgent }: { url: string; urgent: bool
     void current.alarm?.close();
     setPlaying(false);
   }, []);
+
+  useImperativeHandle(ref, () => ({ stop }), [stop]);
 
   useEffect(() => {
     window.addEventListener("pagehide", stop);

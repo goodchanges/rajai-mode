@@ -128,7 +128,9 @@ Task: prepare web/ for AWS Amplify Hosting (SSR, Next.js) from a monorepo, and w
 4. infra/update-web-origin.ps1 <amplify url>: redeploys the stack with WebOrigins = "http://localhost:3000,<amplify url>" (keeping every other parameter's current value) so selfie uploads work from the deployed site.
 5. In RUNBOOK.md: after Amplify is live, set WEB_BASE_URL=<amplify url> in /opt/rajai/api/.env on the server and run update.sh (alert links in pushes use it).
 
-Run npm run build to be sure it still builds. Report the steps I need to do by hand.
+Run npm run build to be sure it still builds. Report the steps I need to do by hand. Don't commit.
+
+Then WAIT for me to send the Amplify URL. When I do: run infra/update-web-origin.ps1 with it; set WEB_BASE_URL=<amplify url> in /opt/rajai/api/.env on the server through SSM (edit in place with sed, never print the file) and restart the api with deploy/ec2/update.sh; check /health through CloudFront. Leave the server running.
 ```
 
 **You do:** follow `docs/amplify-setup.md`, run `infra/update-web-origin.ps1`, and update `WEB_BASE_URL` on the server.

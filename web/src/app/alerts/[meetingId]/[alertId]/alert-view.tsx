@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { platformFor, platforms } from "../../../meeting";
+import { Icon, SelfieCard } from "../../../ui";
+import { Feedback, JoinActions, type Verdict } from "./alert-actions";
 import VoicePlayer from "./voice-player";
-import { SelfieCard } from "../../../ui";
 
 type MeetingAlert = {
+  meeting_id: string;
   level: "call" | "notify" | "summary";
   reason: string;
   quote: string;
@@ -14,6 +18,7 @@ type MeetingAlert = {
   audio_url: string | null;
   display_name: string;
   selfie_url?: string | null;
+  feedback: Verdict | null;
 };
 
 function meetingTime(seconds: number) {
@@ -24,81 +29,96 @@ function meetingTime(seconds: number) {
   return `${hours ? hours + ":" : ""}${minutes}:${rest}`;
 }
 
-export default function AlertView({ path }: { path: string }) {
+export default function AlertView({ path, meetingPath }: { path: string; meetingPath: string }) {
   const [alert, setAlert] = useState<MeetingAlert | null>(null);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const player = useRef<{ stop: () => void }>(null);
 
   useEffect(() => {
     const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
+    let active = true;
     async function load() {
       try {
         const response = await fetch(path, { signal: controller.signal, cache: "no-store" });
+        if (!active) return;
         if (response.status === 404) {
           setError("This alert couldn’t be found.");
           return;
         }
-        if (!response.ok) throw new Error("Alert unavailable");
-        setAlert(await response.json());
+        if (!response.ok) throw new Error();
+        const data: MeetingAlert = await response.json();
+        if (active) setAlert(data);
       } catch {
-        if (!controller.signal.aborted) setError("Couldn’t load the alert. Please try again.");
+        if (active) setError("Couldn’t load the alert. Check your connection and try again.");
+      } finally {
+        window.clearTimeout(timer);
       }
     }
     void load();
-    return () => controller.abort();
-  }, [path]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [path, attempt]);
 
   if (error) {
     return (
       <div className="space-y-6 p-8 text-center">
         <p role="alert">{error}</p>
-        <button className="action primary" onClick={() => window.location.reload()}>Retry</button>
+        <button className="action primary" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>
+          Retry
+        </button>
       </div>
     );
   }
   if (!alert) return <p role="status" className="p-8 text-center text-muted">Loading alert…</p>;
 
   const urgent = alert.level === "call";
+  const platform = platformFor(alert.meeting_url ?? "");
+  const source = platform ? platforms[platform] : alert.meeting_url ? "your meeting" : "a replay";
   const time = new Date(alert.created_at).toLocaleTimeString([], {
     hour: "numeric", minute: "2-digit",
   });
 
   return (
-    <article className="p-6 sm:p-9">
+    <article className="p-5 pt-3 sm:p-7 sm:pt-5">
       <div className="flex items-center justify-between gap-2 text-sm font-medium">
         <span className={`flex items-center gap-2 ${urgent ? "text-amber-200" : "text-accent"}`}>
-          <span aria-hidden="true" className="size-2 rounded-full bg-current" />
+          <Icon name={urgent ? "phone" : "bell"} size={17} />
           {urgent ? "Urgent alert" : "Meeting alert"}
         </span>
-        <time dateTime={alert.created_at} className="text-muted">{time}</time>
+        <Link className="flex min-h-11 items-center gap-1 text-muted hover:text-white"
+          href={"/meetings/" + encodeURIComponent(alert.meeting_id)}>
+          View meeting <Icon name="right" size={16} />
+        </Link>
       </div>
-      {alert.selfie_url && (
-        <div className="mt-5"><SelfieCard name={alert.display_name} url={alert.selfie_url} /></div>
-      )}
-      <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-[42px]">You&apos;re needed</h1>
-      <p className="mt-3 text-lg leading-relaxed wrap-anywhere">{alert.reason}</p>
-      <figure className="my-6 rounded-r-2xl border-l-[3px] border-accent bg-white/5 p-5">
+      <h1 className="mt-2 text-[2rem] leading-tight font-semibold tracking-tight sm:text-4xl">You&apos;re needed</h1>
+      <p className="note mt-1">
+        Alert from your AI notetaker in {source}, <time dateTime={alert.created_at}>{time}</time>
+      </p>
+      <p className="mt-4 text-lg leading-snug wrap-anywhere">{alert.reason}</p>
+      <figure className="mt-4 mb-5 rounded-r-2xl border-l-[3px] border-accent bg-white/5 px-4 py-3">
         <blockquote className="leading-relaxed wrap-anywhere">“{alert.quote}”</blockquote>
-        <figcaption className="mt-3 text-sm text-muted">
+        <figcaption className="mt-2 text-sm text-muted">
           {meetingTime(alert.at_s)} into the meeting
         </figcaption>
       </figure>
       <div className="grid gap-3">
-        {alert.meeting_url && /^https:\/\//i.test(alert.meeting_url) && (
-          <a className="action primary" href={alert.meeting_url} target="_blank" rel="noopener noreferrer">
-            Join meeting
-            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none"
-              stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 16 16 4M5 4h11v11" />
-            </svg>
-          </a>
+        {alert.meeting_url && platform && (
+          <JoinActions url={alert.meeting_url} meetingPath={meetingPath} stopAudio={() => player.current?.stop()} />
         )}
         {alert.audio_url ? (
-          <VoicePlayer url={alert.audio_url} urgent={urgent} />
+          <VoicePlayer ref={player} url={alert.audio_url} urgent={urgent} />
         ) : (
-          <p className="text-center text-muted">Voice message unavailable.</p>
+          <p className="note text-center">Voice message unavailable.</p>
         )}
-        {/* TODO(day 3): “I'm in” and thumbs feedback buttons. */}
       </div>
+      <Feedback path={path} saved={alert.feedback} />
+      {alert.selfie_url && (
+        <div className="mt-5"><SelfieCard name={alert.display_name} url={alert.selfie_url} /></div>
+      )}
     </article>
   );
 }

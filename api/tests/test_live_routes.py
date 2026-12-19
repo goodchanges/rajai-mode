@@ -192,6 +192,27 @@ async def assert_leave_once(client: httpx.AsyncClient, room: TeamsRoom, action: 
     assert room.check.await_args.kwargs["window"] == lines
 
 
+async def test_im_in_twice_during_finalization_is_harmless(
+    client: httpx.AsyncClient, room: TeamsRoom
+) -> None:
+    room.stopping_polls = 1  # Keep the first request in flight while Vexa finishes.
+    assert (await client.post(f"{room.path}/start")).status_code == 202
+    await room.wait_for("live")
+
+    responses = await asyncio.gather(
+        client.post(f"{room.path}/im-in"), client.post(f"{room.path}/im-in")
+    )
+
+    for response in responses:
+        assert response.status_code == 200 and response.json() == {"status": "ended"}
+    ended = await room.wait_for("ended")
+    assert ended.joined_at is not None and ended.ended_at is not None
+    assert ended.summary and ended.summary["tldr"] == "Meeting recap."
+    assert room.deletes == 1
+    room.check.assert_awaited_once()
+    bedrock.converse_tool.assert_awaited_once()
+
+
 async def test_spawn_failure_persists_error_without_runner(
     client: httpx.AsyncClient, room: TeamsRoom
 ) -> None:
