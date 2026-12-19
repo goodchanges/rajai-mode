@@ -25,7 +25,11 @@ or container inspection output.
 2. Deploy the template, then apply the stack's `WebUrl` to the S3 CORS policy.
    Both scripts pass the current parameter values explicitly. The server script
    keeps the deployed IAM role, checks the EC2 hostname and inspects the change
-   set for replacements. The origin script sets `WebOrigins` to localhost plus
+   set for replacements. Both groups are already attached on the deployed stack.
+   If a different stack still has one group, stop before adding a second group.
+   Changing the group list can replace the instance and delete the root volume.
+   Back up local state and plan recovery before migrating that stack.
+   The origin script sets `WebOrigins` to localhost plus
    this distribution so presigned selfie uploads work from both sites.
 
    ```powershell
