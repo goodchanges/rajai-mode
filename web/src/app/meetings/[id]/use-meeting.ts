@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Meeting } from "../../meeting";
 
 export type Line = { seq: number; speaker: string; text: string; start_s: number };
@@ -15,7 +15,9 @@ export type Alert = {
 // Changing the key cancels stale work, including a live read overtaken by “ended”.
 function usePoll(key: string | number | null, interval: number, load: (signal: AbortSignal) => Promise<boolean>) {
   const [retrying, setRetrying] = useState(false);
-  const read = useEffectEvent(load);
+  // Keep the latest cursor and status without resetting either polling interval.
+  const read = useRef(load);
+  useEffect(() => { read.current = load; }, [load]);
 
   useEffect(() => {
     if (key === null) return;
@@ -28,7 +30,7 @@ function usePoll(key: string | number | null, interval: number, load: (signal: A
       request = current;
       const started = Date.now();
       try {
-        const repeat = await read(AbortSignal.any([current.signal, AbortSignal.timeout(12000)]));
+        const repeat = await read.current(AbortSignal.any([current.signal, AbortSignal.timeout(12000)]));
         if (current.signal.aborted) return;
         setRetrying(false);
         done = !repeat;

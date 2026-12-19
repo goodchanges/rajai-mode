@@ -4,7 +4,7 @@ Use the Sydney EC2 instance in Session Manager as `ssm-user`. Run one bot at a t
 `m7i-flex.large` (2 vCPU, 8 GiB). Use a Teams personal meeting you host. Steps 1–5 cover first setup and a join check.
 Steps 6–8 install and test CPU speech recognition. For an already configured instance,
 start it with `.\infra\server-start.ps1`, wait for SSM and the containers, then go to step 9.
-Always run `.\infra\server-stop.ps1` from your PC after testing, including on failure.
+For standalone tests, run `.\infra\server-stop.ps1` from your PC when finished, including on failure. Leave the server running for Amplify checks.
 
 The server checks out [Vexa v0.12.28](https://github.com/Vexa-ai/vexa/tree/v0.12.28) at
 `f1a62fbbdfd2c98cb162582d82c31fe8102acc89`. Setup checks that commit and pins both
@@ -489,6 +489,47 @@ Invoke-RestMethod https://d8ng0e1f9ivws.cloudfront.net/health
 Push-Location api
 .\.venv\Scripts\python.exe -c 'import httpx; from app.config import get_settings; print(httpx.get("https://d8ng0e1f9ivws.cloudfront.net/meetings", headers={"X-API-Key":get_settings().API_KEY}, timeout=30).status_code)'
 Pop-Location
+```
+
+### Amplify origin and alert links
+
+After [Amplify Hosting](../../docs/amplify-setup.md) is live, replace the example URL
+in both commands with the `main` branch origin. From the repository root on the PC,
+update the stack's S3 CORS origins for selfie uploads. The script keeps localhost
+and preserves the other stack parameters.
+
+```powershell
+.\infra\update-web-origin.ps1 'https://main.<id>.amplifyapp.com'
+```
+
+Through Systems Manager Run Command (`AWS-RunShellScript`), run the following as
+root on the Rajai server. Push notifications use `WEB_BASE_URL` in
+`/opt/rajai/api/.env` to build alert links. Repeat this step after any full
+`infra/deploy_api.py` config install, which resets the value to localhost.
+Keep the file private and check that no meeting is running before restarting the API.
+
+```bash
+set +x
+set -eu
+cd /opt/rajai
+origin='https://main.<id>.amplifyapp.com'
+printf '%s\n' "$origin" | grep -Eq '^https://main\.[a-z0-9-]+\.amplifyapp\.com$'
+test -f api/.env
+test ! -L api/.env
+test "$(stat -c '%a:%u' api/.env)" = '600:0'
+test "$(grep -c '^WEB_BASE_URL=' api/.env)" -eq 1
+sed -i "s|^WEB_BASE_URL=.*$|WEB_BASE_URL=$origin|" api/.env
+grep -Fqx "WEB_BASE_URL=$origin" api/.env
+bash /opt/rajai/deploy/ec2/update.sh >/dev/null 2>&1
+docker compose -f deploy/ec2/docker-compose.yml exec -T api python -c \
+    'from app.config import get_settings; import sys; assert get_settings().WEB_BASE_URL == sys.argv[1]' "$origin"
+```
+
+From the PC, check that CloudFront returns HTTP 200 with `ok=True`. Leave the
+server running while checking the deployed site, uploads and push links.
+
+```powershell
+Invoke-RestMethod https://d8ng0e1f9ivws.cloudfront.net/health
 ```
 
 **Teams check.** With consent from everyone, use a new Teams link and the hidden prompt.
