@@ -134,9 +134,9 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _format_line(line: TranscriptLine, last_check_s: float) -> str:
+def _format_line(line: TranscriptLine, is_new: bool) -> str:
     minutes, seconds = divmod(int(line.start_s), 60)
-    marker = ">> " if line.end_s > last_check_s else ""
+    marker = ">> " if is_new else ""
     return f"{marker}[{minutes:02}:{seconds:02}] {_one_line(line.speaker)}: {_one_line(line.text)}"
 
 
@@ -171,6 +171,7 @@ class AiChecker:
         rules: list[Rule],
         window: list[TranscriptLine],
         last_check_s: float,
+        last_check_seq: int | None = None,
         alerts_sent: list[Alert],
         recent_thumbs_down: list[dict[str, str]],
     ) -> list[WakeDecision]:
@@ -178,7 +179,12 @@ class AiChecker:
             return []
         cutoff = window[-1].end_s - WINDOW_SECONDS
         lines = [line for line in window if line.end_s >= cutoff]
-        new = [line for line in lines if line.end_s > last_check_s]
+        # Vexa can confirm overlapping speakers with equal or earlier end times.
+        # Live evidence follows arrival order. Replays retain their time boundary.
+        if last_check_seq is None:
+            new = [line for line in lines if line.end_s > last_check_s]
+        else:
+            new = [line for line in lines if line.seq > last_check_seq]
         if not new:
             return []
 
@@ -189,7 +195,8 @@ class AiChecker:
             "alerts_sent": [{"rule": alert.rule, "quote": alert.quote} for alert in alerts_sent],
             "recent_thumbs_down": recent_thumbs_down[-10:],
         }
-        transcript = "\n".join(_format_line(line, last_check_s) for line in lines)
+        new_seqs = {line.seq for line in new}
+        transcript = "\n".join(_format_line(line, line.seq in new_seqs) for line in lines)
         matcher = NameMatcher(display_name, nicknames)
         named = any(matcher.match(line.text) for line in new)
         recipient_check = _NAME_ABSENT
@@ -238,9 +245,5 @@ class AiChecker:
                     decision = decision.model_copy(update={"level": levels[decision.rule]})
                 decisions.append(decision)
         if self._on_check:
-            self._on_check(
-                CheckTrace(
-                    window[-1].end_s, {line.seq for line in new}, transcript, result, rejected
-                )
-            )
+            self._on_check(CheckTrace(window[-1].end_s, new_seqs, transcript, result, rejected))
         return decisions

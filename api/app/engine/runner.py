@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import Protocol
 
@@ -19,6 +19,8 @@ from app.store.base import Store
 
 logger = logging.getLogger(__name__)
 FLUSH_INTERVAL_S = 2.0
+LIVE_IDLE_S = 6.0
+NAME_GAP_S = 5.0
 _running: dict[str, "MeetingRunner"] = {}
 
 
@@ -91,6 +93,10 @@ class MeetingRunner:
         self._summary_hook = summary_hook
         self._window: deque[TranscriptLine] = deque()
         self._last_check_s = 0.0
+        self._last_check_seq = -1
+        self._last_check_at: float | None = None
+        self._idle_due: float | None = None
+        self._name_due: float | None = None
         self.skipped_checks = 0
         self._alerts: list[Alert] = []
         self._deliveries: list[asyncio.Task[None]] = []
@@ -124,6 +130,11 @@ class MeetingRunner:
         finally:
             await self.source.stop()
 
+    @property
+    def _admitted(self) -> bool:
+        # The live source keeps this state even when the last Vexa status is "failed".
+        return self.meeting.source_kind == "live" and self.meeting.status == "live"
+
     async def _execute(self) -> None:
         meeting_id = self.meeting.meeting_id
         try:
@@ -146,6 +157,7 @@ class MeetingRunner:
 
             if (
                 self.meeting.source_kind == "live"
+                and self.meeting.status != "live"
                 and self.meeting.vexa_status == "failed"
                 and not self._stopped_locally
             ):
@@ -159,16 +171,26 @@ class MeetingRunner:
 
             await self._end_meeting()
         except Exception as exc:
-            logger.exception("Meeting %s failed", meeting_id)
             cause = exc
             while isinstance(cause, ExceptionGroup):
                 cause = cause.exceptions[0]
+            # An unexpected storage/processing error is still visible, but it
+            # cannot turn a previously admitted meeting into a failed join.
+            if self._admitted:
+                error = f"Meeting ended early ({type(cause).__name__})"
+                logger.error("Meeting %s: %s", meeting_id, error)
+            else:
+                error = str(cause)
+                logger.exception("Meeting %s failed", meeting_id)
             try:
                 await self.store.update_meeting(
-                    meeting_id, status="failed", error=str(cause), ended_at=self._clock()
+                    meeting_id,
+                    status="ended" if self._admitted else "failed",
+                    error=error,
+                    ended_at=self._clock(),
                 )
             except Exception:
-                logger.exception("Could not save failed status for meeting %s", meeting_id)
+                logger.exception("Could not save final status for meeting %s", meeting_id)
         finally:
             _running.pop(meeting_id, None)
 
@@ -194,7 +216,13 @@ class MeetingRunner:
         results = await asyncio.gather(*self._deliveries, return_exceptions=True)
         for result in results:
             if isinstance(result, Exception):
-                raise result
+                if not self._admitted:
+                    raise result
+                logger.warning(
+                    "Meeting %s alert delivery failed (%s)",
+                    self.meeting.meeting_id,
+                    type(result).__name__,
+                )
 
     async def _consume(self) -> None:
         queue: asyncio.Queue[TranscriptLine | None] = asyncio.Queue(maxsize=25)
@@ -202,40 +230,74 @@ class MeetingRunner:
         async with asyncio.TaskGroup() as tasks:
             writer = tasks.create_task(_write_batches(self.store, queue))
             try:
-                unchecked = await self._read_lines(queue)
+                await self._read_lines(queue)
             finally:
                 if not writer.done():
                     await queue.put(None)
                     await writer
-        if unchecked:
+        if self._window and self._window[-1].seq > self._last_check_seq:
             await self._check()
 
-    async def _read_lines(self, queue: asyncio.Queue[TranscriptLine | None]) -> bool:
-        unchecked = False
+    async def _read_lines(self, queue: asyncio.Queue[TranscriptLine | None]) -> None:
         async with asyncio.TaskGroup() as tasks:
             stopper = tasks.create_task(self._stop_source())
             try:
                 # A failed history read must release a live bot just like a failed poll.
                 self._alerts = await self.store.list_alerts(self.meeting.meeting_id)
-                async for line in self.source.lines():
+                lines = self.source.lines()
+                while (line := await self._next_line(lines, tasks)) is not None:
                     await queue.put(line)
                     self._window.append(line)
                     while self._window[0].end_s < line.end_s - WINDOW_SECONDS:
                         self._window.popleft()
-                    unchecked = True
-                    hit = self._matcher.match(line.text)
-                    elapsed = line.end_s - self._last_check_s
-                    if elapsed >= self._interval or (hit and hit.is_addressed and elapsed >= 5):
+                    if self._check_due(line):
                         await self._check()
-                        unchecked = False
             finally:
                 self._stop_requested.set()
                 # Even a synchronous failure can precede the stopper's first turn.
                 # Wait here before the TaskGroup cancels its outstanding children.
                 await stopper
-        return unchecked
+
+    def _check_due(self, line: TranscriptLine) -> bool:
+        hit = self._matcher.match(line.text)
+        addressed = hit is not None and hit.is_addressed
+        elapsed = line.end_s - self._last_check_s
+        if elapsed >= self._interval or (addressed and elapsed >= NAME_GAP_S):
+            return True
+        if self.meeting.source_kind != "live":
+            return False
+
+        now = asyncio.get_running_loop().time()
+        self._idle_due = now + LIVE_IDLE_S
+        if addressed or self._name_due is not None:
+            # Advance the remaining meeting-time gap through silence. Later speech
+            # can bring a deferred check forward, but must never push it back.
+            due = now + NAME_GAP_S - max(0.0, elapsed)
+            if self._last_check_at is not None:
+                due = min(due, self._last_check_at + NAME_GAP_S)
+            self._name_due = min(self._name_due or due, due)
+            return self._name_due <= now
+        return False
+
+    async def _next_line(
+        self, lines: AsyncIterator[TranscriptLine], tasks: asyncio.TaskGroup
+    ) -> TranscriptLine | None:
+        if self._idle_due is None:
+            return await anext(lines, None)
+
+        # Cancelling anext on timeout would close the live stream. Keep this one
+        # read pending and await the AI check before consuming its result.
+        deadline = min(self._idle_due, self._name_due or self._idle_due)
+        read = tasks.create_task(anext(lines, None))
+        done, _ = await asyncio.wait({read}, timeout=deadline - asyncio.get_running_loop().time())
+        if not done:
+            await self._check()
+        return await read
 
     async def _check(self) -> None:
+        if self.meeting.source_kind == "live":
+            self._last_check_at = asyncio.get_running_loop().time()
+            self._idle_due = self._name_due = None
         now_s = self._window[-1].end_s
         meeting = self.meeting
         user = await self.store.get_user(meeting.user_id)
@@ -246,6 +308,7 @@ class MeetingRunner:
                 rules=meeting.rules,
                 window=list(self._window),
                 last_check_s=self._last_check_s,
+                last_check_seq=self._last_check_seq if meeting.source_kind == "live" else None,
                 alerts_sent=self._alerts.copy(),
                 recent_thumbs_down=user.recent_thumbs_down[-10:],
             )
@@ -260,6 +323,7 @@ class MeetingRunner:
             decisions = []
         # A skipped window is consumed. Do not recheck it on every subsequent line.
         self._last_check_s = now_s
+        self._last_check_seq = self._window[-1].seq
         # Each admitted alert affects cooldown and deduplication for the next item.
         for decision in decisions:
             alert = await self._admit(decision, now_s)

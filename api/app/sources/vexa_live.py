@@ -1,6 +1,7 @@
 """Buffered polling of the Vexa v0.12.28 transcript for one live meeting."""
 
 import asyncio
+import logging
 
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError
 
@@ -8,6 +9,8 @@ from app.models import Meeting
 from app.sources.base import BufferedSource
 from app.store.base import Store
 from app.vexa_client import VexaClient, VexaError
+
+logger = logging.getLogger(__name__)
 
 STATUS_POLL_S = 5.0
 STOP_GRACE_S = 3.0
@@ -45,7 +48,7 @@ class VexaLiveSource(BufferedSource):
         self._finish = asyncio.Event()
         self._leave_on_stop = leave_on_stop
         self._leave_lock = asyncio.Lock()
-        self._left = False
+        self._leave_attempted = False
         self._seen: set[str | tuple[float, str]] = set()
 
     async def _restore(self) -> None:
@@ -59,7 +62,11 @@ class VexaLiveSource(BufferedSource):
             self._seq = page[-1].seq + 1
 
     async def _fetch(self) -> None:
-        snapshot = await self._client.get_transcript(*self._room)
+        snapshot, status = await self._client.get_transcript_snapshot(*self._room)
+        # collector/adapters.py:454-466 returns status with the segments. Admission
+        # must survive a disconnect before the next separate status poll.
+        if status == "active" and self._meeting.status != "live":
+            await self._update_status(status)
         try:
             completed = [
                 _Segment.model_validate(item) for item in snapshot if item.get("completed") is True
@@ -91,15 +98,18 @@ class VexaLiveSource(BufferedSource):
                 segment_id=seg.segment_id,
             )
 
-    async def _update_status(self) -> str:
+    async def _update_status(self, status: str | None = None) -> str:
         # vendor/vexa/docs/docs/api/meetings.mdx:69-77. Keep the lobby visible
         # as joining until Vexa confirms admission. The runner owns the final state.
-        status = await self._client.get_meeting_status(*self._room)
+        if status is None:
+            status = await self._client.get_meeting_status(*self._room)
         meeting = self._meeting
         if status != meeting.vexa_status or (status == "active" and meeting.status != "live"):
             meeting.vexa_status = status
             if status == "active":
                 meeting.status = "live"
+            elif status == "failed" and meeting.status == "live":
+                logger.warning("Meeting %s Vexa reported failure after admission", self.meeting_id)
             if self._store is not None:
                 await self._store.update_meeting(
                     self.meeting_id, vexa_status=status, status=meeting.status
@@ -108,6 +118,27 @@ class VexaLiveSource(BufferedSource):
 
     async def _capture(self) -> None:
         await self._restore()
+        try:
+            await self._poll()
+        except VexaError as exc:
+            if self._meeting.status != "live":
+                raise
+            logger.warning("Meeting %s Vexa poll failed: %s", self.meeting_id, exc)
+            if self._leave_on_stop:
+                await self.leave()
+
+        # An admitted bot may disappear before any of these requests finish.
+        # End the stream normally so the runner drains everything already captured.
+        if self._leave_attempted and self._meeting.vexa_status in {"active", "stopping"}:
+            await self._wait_for_flush()
+        try:
+            await self._fetch()
+        except VexaError as exc:
+            if self._meeting.status != "live":
+                raise
+            logger.warning("Meeting %s final Vexa fetch failed: %s", self.meeting_id, exc)
+
+    async def _poll(self) -> None:
         loop = asyncio.get_running_loop()
         next_poll = next_status = loop.time()
         while not self._finish.is_set():
@@ -125,9 +156,6 @@ class VexaLiveSource(BufferedSource):
                     await self._finish.wait()
             except TimeoutError:
                 pass
-        if self._left and self._meeting.vexa_status in {"active", "stopping"}:
-            await self._wait_for_flush()
-        await self._fetch()
 
     async def _wait_for_flush(self) -> None:
         # Under vendor/vexa/core/meetings/services, meeting-api/src/meeting_api/
@@ -137,16 +165,23 @@ class VexaLiveSource(BufferedSource):
             async with asyncio.timeout(STOP_GRACE_S):
                 while await self._update_status() == "stopping":
                     await asyncio.sleep(0.25)
-        except (TimeoutError, VexaError):
-            # Still attempt the final transcript read if the status check timed out.
-            pass
+        except TimeoutError:
+            logger.warning("Meeting %s timed out waiting for Vexa to flush", self.meeting_id)
+        except VexaError as exc:
+            logger.warning("Meeting %s Vexa flush failed: %s", self.meeting_id, exc)
 
     async def leave(self) -> None:
         """Ask the bot to leave once, whether initiated by HTTP or by runner cleanup."""
         async with self._leave_lock:
-            if not self._left and self._meeting.vexa_status not in TERMINAL:
+            if self._leave_attempted or self._meeting.vexa_status in TERMINAL:
+                return
+            try:
                 await self._client.stop_bot(*self._room)
-                self._left = True
+            except VexaError as exc:
+                if self._meeting.status != "live":
+                    raise
+                logger.warning("Meeting %s Vexa stop failed: %s", self.meeting_id, exc)
+            self._leave_attempted = True
 
     async def stop(self) -> None:
         # On shutdown or a polling error, the API still owns the bot. Let lines()

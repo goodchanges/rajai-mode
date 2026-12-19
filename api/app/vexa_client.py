@@ -161,10 +161,18 @@ class VexaClient:
         return _object(await self._request("GET", f"/transcripts/{room}"))
 
     async def get_transcript(self, platform: str, native_meeting_id: str) -> list[dict[str, Any]]:
-        segments = (await self._transcript(platform, native_meeting_id)).get("segments")
+        segments, _ = await self.get_transcript_snapshot(platform, native_meeting_id)
+        return segments
+
+    async def get_transcript_snapshot(
+        self, platform: str, native_meeting_id: str
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        body = await self._transcript(platform, native_meeting_id)
+        segments = body.get("segments")
         if not isinstance(segments, list) or not all(isinstance(s, dict) for s in segments):
             raise VexaError("Vexa returned an invalid transcript.")
-        return segments
+        status = body.get("status")
+        return segments, status if isinstance(status, str) else None
 
     async def get_meeting_status(self, platform: str, native_meeting_id: str) -> str:
         # docs/docs/api/meetings.mdx:69-77,339-341. Unlike /bots/status

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from functools import partial
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -9,8 +10,9 @@ import pytest
 from app import main
 from app.config import Settings
 from app.models import Meeting, MeetingStatus, TranscriptLine
+from app.store.base import Store
 from app.store.memory import MemoryStore
-from app.vexa_client import VexaClient
+from app.vexa_client import VexaClient, VexaError
 
 NATIVE_ID = "1234567890123"
 MEETING_URL = f"https://teams.live.com/meet/{NATIVE_ID}?p=link-code"
@@ -30,7 +32,11 @@ class TeamsRoom:
         self.meeting_id = ""
         self.status = "active"
         self.starts = self.deletes = 0
-        self.fail_start = self.fail_stop = self.fail_poll = False
+        self.fail_start = self.fail_poll = False
+        self.segment_ready = False
+        self.delete_code: int | None = 200
+        self.final_code: int | None = 200
+        self.final_polls = 0
         self.stopping_polls = 0
         self.existing_bot = False
 
@@ -60,18 +66,26 @@ class TeamsRoom:
             )
         if route == ("DELETE", f"/bots/teams/{NATIVE_ID}"):
             self.deletes += 1
-            if self.fail_stop:
-                return httpx.Response(503)
+            if self.delete_code is None:
+                raise httpx.ConnectError("Vexa unavailable")
+            if self.delete_code != 200:
+                return httpx.Response(self.delete_code)
             self.status = "completed"
             return httpx.Response(200, json={"status": "stopping"})
         assert route == ("GET", f"/transcripts/teams/{NATIVE_ID}")
+        if self.deletes:
+            self.final_polls += 1
+            if self.final_code is None:
+                raise httpx.ConnectError("Vexa unavailable")
+            if self.final_code != 200:
+                return httpx.Response(self.final_code)
         if self.fail_poll:
             return httpx.Response(500)
         if self.deletes and self.stopping_polls:
             self.stopping_polls -= 1
             draft = dict(FINAL, text="Still speaking", completed=False)
             return httpx.Response(200, json={"status": "stopping", "segments": [draft]})
-        segments = [FINAL] if self.status == "completed" else []
+        segments = [FINAL] if self.segment_ready or self.status == "completed" else []
         return httpx.Response(200, json={"status": self.status, "segments": segments})
 
     async def wait_for(self, status: MeetingStatus) -> Meeting:
@@ -139,17 +153,23 @@ async def test_live_start_and_idempotent_leave(
     assert live.vexa_status == "active" and live.joined_at is None
     room.check.assert_not_awaited()
 
+    # On a healthy leave Vexa exposes the last line only after DELETE.
+    await assert_leave_once(client, room, action)
+
+
+async def assert_leave_once(client: httpx.AsyncClient, room: TeamsRoom, action: str) -> None:
     response = await client.post(f"{room.path}/{action}")
     assert response.status_code == 200 and response.json() == {"status": "ended"}
     assert main.get_runner(room.meeting_id) is None
     ended = await room.wait_for("ended")
+    assert ended.error is None and ended.ended_at is not None
     assert (ended.joined_at is not None) == (action == "im-in")
     repeated = await client.post(f"{room.path}/{action}")
     assert repeated.status_code == 200 and repeated.json() == {"status": "ended"}
     assert room.deletes == 1
     assert (await room.wait_for("ended")).joined_at == ended.joined_at
 
-    # Vexa only exposes the short final line after DELETE, before any periodic AI check.
+    # One second of speech cannot trigger a periodic check. It must be checked on exit.
     lines = await room.store.get_transcript(room.meeting_id)
     assert ended.t0 == FINAL["start"]
     assert [(line.text, line.start_s, line.end_s) for line in lines] == [(FINAL["text"], 0, 1)]
@@ -169,22 +189,121 @@ async def test_spawn_failure_persists_error_without_runner(
     assert main.get_runner(room.meeting_id) is None
 
 
-async def test_failed_bot_stays_failed(client: httpx.AsyncClient, room: TeamsRoom) -> None:
+async def test_failure_before_admission_stays_failed(
+    client: httpx.AsyncClient, room: TeamsRoom
+) -> None:
     room.status = "failed"
     assert (await client.post(f"{room.path}/start")).status_code == 202
     failed = await room.wait_for("failed")
     assert failed.vexa_status == "failed" and failed.joined_at is None
+    assert failed.error and failed.ended_at is not None
 
 
-async def test_failed_delete_can_be_retried(client: httpx.AsyncClient, room: TeamsRoom) -> None:
+@pytest.mark.parametrize("speech", [False, True])
+async def test_vexa_failure_after_admission_ends_meeting(
+    client: httpx.AsyncClient, room: TeamsRoom, monkeypatch: pytest.MonkeyPatch, speech: bool
+) -> None:
+    monkeypatch.setattr("app.sources.vexa_live.STATUS_POLL_S", 0.03)
+    room.segment_ready = speech
     assert (await client.post(f"{room.path}/start")).status_code == 202
-    await room.wait_for("live")
-    room.fail_stop = True
-    assert (await client.post(f"{room.path}/stop")).status_code == 502
-    room.fail_stop = False
-    retry = await client.post(f"{room.path}/stop")
-    assert retry.status_code == 200 and retry.json() == {"status": "ended"}
-    assert room.deletes == 2
+    assert (await room.wait_for("live")).vexa_status == "active"
+    room.status = "failed"
+    ended = await room.wait_for("ended")
+    assert ended.vexa_status == "failed" and ended.ended_at is not None
+    assert ended.joined_at is None
+    if speech:
+        lines = await room.store.get_transcript(room.meeting_id)
+        assert [line.text for line in lines] == [FINAL["text"]]
+        room.check.assert_awaited_once()
+        assert room.check.await_args.kwargs["window"] == lines
+
+
+@pytest.mark.parametrize("action", ["stop", "im-in"])
+@pytest.mark.parametrize(
+    "delete_code, final_code",
+    [(None, None), (404, 404), (503, 404), (503, 200), (200, None)],
+)
+async def test_local_leave_preserves_unchecked_speech_when_vexa_fails(
+    client: httpx.AsyncClient,
+    room: TeamsRoom,
+    action: str,
+    delete_code: int | None,
+    final_code: int | None,
+) -> None:
+    room.segment_ready = True
+    room.delete_code, room.final_code = delete_code, final_code
+    assert (await client.post(f"{room.path}/start")).status_code == 202
+    live = await room.wait_for("live")
+    assert live.vexa_status == "active" and live.t0 == FINAL["start"]
+    room.check.assert_not_awaited()
+
+    await assert_leave_once(client, room, action)
+    assert room.final_polls > 0
+
+
+@pytest.mark.parametrize("ending", ["completed", "shutdown", "disconnect"])
+async def test_final_check_before_summary_when_live_capture_ends(
+    client: httpx.AsyncClient,
+    room: TeamsRoom,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    ending: str,
+) -> None:
+    async def summary(meeting: Meeting, store: Store) -> dict[str, str]:
+        saved = await store.get_transcript(meeting.meeting_id)
+        room.check.assert_awaited_once()
+        assert room.check.await_args.kwargs["window"] == saved
+        return {"tldr": saved[-1].text}
+
+    monkeypatch.setattr(main, "MeetingRunner", partial(main.MeetingRunner, summary_hook=summary))
+    monkeypatch.setattr("app.sources.vexa_live.STATUS_POLL_S", 0.03)
+    room.segment_ready = ending != "completed"
+    if ending != "completed":
+        room.delete_code = room.final_code = None
+    if ending == "disconnect":
+        # The first transcript confirms admission. Even the first status poll can fail.
+        monkeypatch.setattr(
+            VexaClient, "get_meeting_status", AsyncMock(side_effect=VexaError("Disconnected"))
+        )
+
+    assert (await client.post(f"{room.path}/start")).status_code == 202
+    if ending != "disconnect":
+        await room.wait_for("live")
+        if ending == "shutdown":
+            await main.stop_all_runners()
+        else:
+            room.status = "completed"
+    ended = await room.wait_for("ended")
+    assert ended.error is None and ended.ended_at is not None
+    assert ended.summary == {"tldr": FINAL["text"]}
+    room.check.assert_awaited_once()
+    if ending == "completed":
+        assert room.deletes == 0 and ended.vexa_status == "completed"
+    else:
+        assert room.deletes == 1 and room.final_polls > 0
+        assert "Vexa stop failed" in caplog.text and "final Vexa fetch failed" in caplog.text
+        assert FINAL["text"] not in caplog.text
+
+
+@pytest.mark.parametrize("offline", [True, False])
+async def test_stop_after_api_restart(
+    client: httpx.AsyncClient, room: TeamsRoom, offline: bool
+) -> None:
+    await room.store.update_meeting(
+        room.meeting_id,
+        status="live",
+        vexa_status="active",
+        platform="teams",
+        native_meeting_id=NATIVE_ID,
+    )
+    if offline:
+        room.delete_code = room.final_code = None
+        response = await client.post(f"{room.path}/stop")
+        assert response.json() == {"status": "ended"}
+        room.check.assert_not_awaited()
+    else:
+        await assert_leave_once(client, room, "im-in")
+    assert room.deletes == 1 and room.final_polls > 0 and room.starts == 0
 
 
 async def test_resume_existing_bot_uses_saved_clock_and_sequence(

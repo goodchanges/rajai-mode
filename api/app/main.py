@@ -107,7 +107,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
     async def get_meeting(meeting: MeetingDep) -> Meeting:
         return meeting
 
-    def launch(meeting: Meeting, source: TranscriptSource, store: Store) -> None:
+    def launch(meeting: Meeting, source: TranscriptSource, store: Store) -> MeetingRunner:
         runner = MeetingRunner(
             meeting,
             source,
@@ -118,6 +118,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
         )
         if not runner.start():
             raise HTTPException(status_code=409, detail="Meeting is already running")
+        return runner
 
     async def start_live(meeting_id: str, store: Store) -> dict[str, str]:
         # Reserve the single demo user's start/stop operations across the remote POST.
@@ -148,6 +149,7 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                     platform=platform,
                     native_meeting_id=native_id,
                     vexa_status=raw.get("status"),
+                    status="live" if raw.get("status") == "active" else "joining",
                 )
                 if started is None:
                     raise HTTPException(status_code=404, detail="Meeting not found")
@@ -189,7 +191,10 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
                 if runner is not None and isinstance(runner.source, VexaLiveSource):
                     await runner.source.leave()
                 elif meeting.platform and meeting.native_meeting_id:
-                    await vexa.stop_bot(meeting.platform, meeting.native_meeting_id)
+                    # After an API restart, drain the last snapshot through the same runner.
+                    source = VexaLiveSource(meeting, vexa, store=store, leave_on_stop=True)
+                    await source.leave()
+                    runner = launch(meeting, source, store)
             except VexaError as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             if joined and meeting.joined_at is None:
@@ -197,7 +202,6 @@ def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
             if runner is not None:
                 await runner.stop()
             else:
-                # A restarted API can still stop a bot using the stored Vexa identifiers.
                 await store.update_meeting(meeting_id, status="ended", ended_at=utc_now())
             return {"status": (await require_meeting(meeting_id, store)).status}
 

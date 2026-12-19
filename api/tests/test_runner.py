@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from app import bedrock
 from app.config import Settings
-from app.engine.ai_check import AiChecker
+from app.engine.ai_check import AiChecker, CheckTrace
 from app.engine.runner import Dispatcher, MeetingRunner, SummaryHook, get_runner
 from app.models import Alert, Level, Meeting, TranscriptLine, WakeDecision
 from app.sources.base import TranscriptSource
@@ -63,9 +63,15 @@ async def make_runner(
     *,
     on_gate: Callable[[WakeDecision, Alert | None], None] | None = None,
     summary_hook: SummaryHook | None = None,
+    live: bool = False,
 ) -> MeetingRunner:
     meeting = Meeting(
-        meeting_id="m", display_name="Ayush", nicknames=["Ayu"], source_kind="replay_transcript"
+        meeting_id="m",
+        display_name="Ayush",
+        nicknames=["Ayu"],
+        source_kind="live" if live else "replay_transcript",
+        status="live" if live else "scheduled",
+        vexa_status="active" if live else None,
     )
     await store.create_meeting(meeting)
     settings = Settings(_env_file=None, STORE="memory", AI_CHECK_INTERVAL_S=15, CALL_COOLDOWN_S=300)
@@ -116,6 +122,103 @@ async def test_addressed_name_can_trigger_after_five_seconds(tmp_path: Path) -> 
 
 def wake(level: Level, rule: str, quote: str) -> WakeDecision:
     return WakeDecision(wake=True, level=level, rule=rule, quote=quote, reason="Your work changed.")
+
+
+class PausedSource:
+    """Wait for the runner to request another line before simulating silence."""
+
+    def __init__(self) -> None:
+        self.pending: asyncio.Queue[TranscriptLine | None] = asyncio.Queue()
+        self.seq = 0
+
+    async def say(self, start: float, end: float, text: str) -> None:
+        self.pending.put_nowait(
+            TranscriptLine(meeting_id="m", seq=self.seq, start_s=start, end_s=end, text=text)
+        )
+        self.seq += 1
+        await self.pending.join()
+
+    async def lines(self) -> AsyncIterator[TranscriptLine]:
+        while (line := await self.pending.get()) is not None:
+            yield line
+            self.pending.task_done()
+
+    async def stop(self) -> None:
+        self.pending.put_nowait(None)
+
+
+@pytest.mark.parametrize("live", [True, False])
+async def test_only_live_checks_idle_speech_and_keeps_reading(
+    monkeypatch: pytest.MonkeyPatch, live: bool
+) -> None:
+    monkeypatch.setattr("app.engine.runner.LIVE_IDLE_S", 0.03)
+    source, checker = PausedSource(), FakeAiChecker()
+    runner = await make_runner(MemoryStore(), source, checker, live=live)
+    async with asyncio.timeout(2):
+        assert runner.start()
+        try:
+            await source.say(1, 2, "General discussion.")
+            assert not checker.checks
+            await asyncio.sleep(0.12)  # Several idle intervals, still no EOF.
+            assert checker.checks == ([(0, [2])] if live else [])
+            await source.say(16, 17, "Moving on.")
+        finally:
+            await runner.stop()
+    assert checker.checks == ([(0, [2]), (2, [2, 17])] if live else [(0, [2, 17])])
+
+
+@pytest.mark.parametrize("end_s", [39.168, 35.84])
+async def test_live_final_address_is_deferred_and_overlap_is_new(
+    monkeypatch: pytest.MonkeyPatch, end_s: float
+) -> None:
+    if end_s == 35.84:
+        monkeypatch.setattr("app.engine.runner.NAME_GAP_S", 0.1)
+    request = "I use, please check the payment bug."
+    decision = wake("notify", "Payment bug", request)
+    converse = AsyncMock(side_effect=[{"decisions": []}, {"decisions": [decision.model_dump()]}])
+    checks: asyncio.Queue[CheckTrace] = asyncio.Queue()
+    checker = AiChecker(
+        settings=Settings(_env_file=None, STORE="memory"),
+        converse=converse,
+        on_check=checks.put_nowait,
+    )
+    store, source = MemoryStore(), PausedSource()
+    runner = await make_runner(store, source, checker, live=True)
+    async with asyncio.timeout(4):
+        assert runner.start()
+        try:
+            await source.say(33, 35.84, "First point.")
+            assert (await checks.get()).new_seqs == {0}
+            await source.say(34.724, end_s, request)
+            assert checks.empty()
+            # The ordinary six-second idle check and EOF are both too late.
+            assert (await checks.get()).new_seqs == {1}
+        finally:
+            await runner.stop()
+    assert converse.await_count == 2
+    (alert,) = await store.list_alerts("m")
+    assert (alert.quote, alert.at_s) == (request, end_s)
+
+
+async def test_live_intervening_speech_cannot_postpone_addressed_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.engine.runner.NAME_GAP_S", 0.15)
+    source, checker = PausedSource(), FakeAiChecker()
+    runner = await make_runner(MemoryStore(), source, checker, live=True)
+    async with asyncio.timeout(2):
+        assert runner.start()
+        try:
+            await source.say(14, 15, "First point.")
+            await source.say(15, 15.01, "Ayush, can you help?")
+            assert len(checker.checks) == 1
+            # Keep receiving overlapping speech without advancing the meeting clock.
+            while len(checker.checks) == 1:
+                await source.say(15.01, 15.02, "More discussion.")
+                await asyncio.sleep(0.02)
+            assert checker.checks[1][1][:3] == [15, 15.01, 15.02]
+        finally:
+            await runner.stop()
 
 
 async def test_noise_and_highlights_with_background_delivery(tmp_path: Path) -> None:
@@ -366,17 +469,22 @@ async def test_flush_by_count_then_by_time_while_idle_and_stop(
     assert meeting and meeting.status == "ended"
 
 
-async def test_failed_write_stops_idle_capture_and_releases_registry() -> None:
+@pytest.mark.parametrize("live", [True, False])
+async def test_failed_write_stops_idle_capture_and_releases_registry(live: bool) -> None:
     class BrokenStore(MemoryStore):
         async def append_transcript_lines(self, lines: list[TranscriptLine]) -> None:
             raise RuntimeError("Write failed")
 
     store, source = BrokenStore(), IdleSource()
-    runner = await make_runner(store, source, FakeAiChecker())
+    runner = await make_runner(store, source, FakeAiChecker(), live=live)
     async with asyncio.timeout(3):
         await runner.run()
     meeting = await store.get_meeting("m")
-    assert meeting and meeting.status == "failed" and meeting.error == "Write failed"
+    if live:
+        assert meeting and meeting.status == "ended" and meeting.error
+        assert "RuntimeError" in meeting.error
+    else:
+        assert meeting and meeting.status == "failed" and meeting.error == "Write failed"
     assert source.stopped.is_set()
     assert get_runner("m") is None
 
@@ -398,7 +506,10 @@ async def test_source_stop_failure_is_contained_and_pending_lines_are_saved() ->
     assert get_runner("m") is None
 
 
-async def test_failed_delivery_waits_for_other_deliveries(tmp_path: Path) -> None:
+@pytest.mark.parametrize("live", [True, False])
+async def test_failed_delivery_waits_for_other_deliveries(
+    tmp_path: Path, live: bool, caplog: pytest.LogCaptureFixture
+) -> None:
     store = MemoryStore()
     source = replay(tmp_path, (15, "Early launch."), (30, "Cut spending."))
     checker = FakeAiChecker(
@@ -416,9 +527,13 @@ async def test_failed_delivery_waits_for_other_deliveries(tmp_path: Path) -> Non
 
     dispatcher = AsyncMock()
     dispatcher.dispatch.side_effect = dispatch
-    runner = await make_runner(store, source, checker, dispatcher)
+    runner = await make_runner(store, source, checker, dispatcher, live=live)
     await runner.run()
     assert delivered.is_set()
     meeting = await store.get_meeting("m")
-    assert meeting and meeting.status == "failed" and meeting.error == "Delivery failed"
+    if live:
+        assert meeting and meeting.status == "ended" and meeting.error is None
+        assert "alert delivery failed (RuntimeError)" in caplog.text
+    else:
+        assert meeting and meeting.status == "failed" and meeting.error == "Delivery failed"
     assert len(await store.list_alerts("m")) == 2
