@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     AWS_REGION: str = "ap-southeast-2"
     STORE: Literal["memory", "dynamo"] = "memory"
+    API_URL: str = ""
     API_KEY: str = Field(default="", repr=False)
     TABLE_MEETINGS: str = "rajai-meetings"
     TABLE_TRANSCRIPT: str = "rajai-transcript"

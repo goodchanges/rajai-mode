@@ -1,0 +1,21 @@
+# Only runtime dependencies and source directories belong in the build context.
+**
+!requirements.txt
+!app/
+!scripts/
+
+**/.env
+**/.env.*
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/tests/
+**/*.py[cod]
+**/*.pem
+**/*.key
+**/*.wav
+**/*.mp3
+**/*.m4a
+**/*.mp4
+**/*.webm

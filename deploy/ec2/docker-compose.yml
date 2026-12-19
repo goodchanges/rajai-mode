@@ -1,0 +1,26 @@
+name: rajai
+services:
+  api:
+    image: rajai-api:local
+    build:
+      context: ../../api
+    network_mode: host
+    env_file:
+      - path: /opt/rajai/api/.env
+        format: raw
+    volumes:
+      - /opt/rajai/fixtures:/app/fixtures:ro
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, urllib.request;
+          response = urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3);
+          raise SystemExit(json.load(response).get("ok") is not True)
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

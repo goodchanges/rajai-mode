@@ -441,7 +441,67 @@ vexa_request "$base/transcripts/teams/${meet_id:?Meeting ID missing}" |
 ```
 
 Run `stop_teams` even if admission fails. Repeat `vexa_status` until empty.
-This is a transcription check. Rajai alerts and scheduling require later steps.
+This checks Vexa transcription. See [Our services](#our-services) for Rajai alerts. Scheduling stays disabled.
+
+## Our services
+
+The Rajai API runs on the host network at port 8000 and calls Vexa on
+`127.0.0.1:18056`. Vexa keeps its own CPU worker from steps 6–8. Local fixture tools
+use `api/requirements-stt.txt` (also included by `requirements-dev.txt`). The API image
+omits faster-whisper and PyAV. The read-only fixtures mount is `/app/fixtures`.
+
+**First deploy or config refresh.** Push the revision to `main` first. From PowerShell
+in the repo root, use the API virtual environment and your Sydney AWS credentials.
+The check validates a nonempty API key and the table and bucket names without printing them.
+
+```powershell
+.\api\.venv\Scripts\python.exe -B infra/deploy_api.py --check
+if ($LASTEXITCODE -ne 0) { throw "Check the local API settings." }
+.\infra\server-start.ps1
+.\api\.venv\Scripts\python.exe -B infra/deploy_api.py
+```
+
+The helper waits for SSM, pulls `/opt/rajai`, checks the commit and builds the image.
+It prepares single-line settings in memory from the PC's ignored `api/.env`, excluding
+AWS credentials, profiles and local Vexa keys. It sets `STORE=dynamo`,
+`RUN_SCHEDULER_POLLER=false`, `VEXA_API_URL=http://127.0.0.1:18056`,
+`FIXTURES_DIR=/app/fixtures` and `WEB_BASE_URL=http://localhost:3000`.
+
+The PC signs a five-minute S3 PUT. On EC2, `install-api-env.sh` uses the instance role
+in the new image to sign a five-minute GET and pipes it to curl. Both signed URLs stay out
+of SSM commands. The script mints a fresh scoped Vexa key as in step 4, verifies it, then
+installs `/opt/rajai/api/.env` as root with mode 600. The PC deletes the temporary object
+and checks that it is gone. Compose reads literal values with `format: raw` (v2.30+).
+Keep this file and expanded Compose output private.
+
+**Code-only updates.** The helper runs the following command automatically. For later
+pushed code without config changes, run just this command through SSM as root.
+
+```bash
+bash /opt/rajai/deploy/ec2/update.sh
+```
+
+It fast-forwards Git, rebuilds with Compose, waits for the API to become healthy and
+checks loopback. Verify CloudFront from the PC. Expect `ok=True` and HTTP 200.
+
+```powershell
+Invoke-RestMethod https://d8ng0e1f9ivws.cloudfront.net/health
+Push-Location api
+.\.venv\Scripts\python.exe -c 'import httpx; from app.config import get_settings; print(httpx.get("https://d8ng0e1f9ivws.cloudfront.net/meetings", headers={"X-API-Key":get_settings().API_KEY}, timeout=30).status_code)'
+Pop-Location
+```
+
+**Teams check.** With consent from everyone, use a new Teams link and the hidden prompt.
+Admit **Ayush - AI notetaker** and speak the practice triggers. Ctrl+C requests a stop.
+
+```powershell
+Push-Location api
+.\.venv\Scripts\python.exe -m scripts.live_smoke --api-url https://d8ng0e1f9ivws.cloudfront.net
+Pop-Location
+```
+
+The API key comes from the local `api/.env`. Keep the terminal private. After testing,
+run `.\infra\server-stop.ps1` from the repo root.
 
 ## 10. Troubleshoot
 
