@@ -42,10 +42,12 @@ def _normalize(text: str) -> str:
 
 def _score(parts: list[str], target: str) -> float:
     token = "".join(parts)
-    # Only expand the spoken "I" in this split spelling. A general expansion
-    # would also make common phrases such as "I just" sound like a name.
-    if parts == ["i", "use"] and target == "ayush":
-        token = "ayuse"
+    # Limit these split spellings to whole words so "I just" and "are you sure" stay out.
+    if target == "ayush":
+        if parts == ["i", "use"]:
+            token = "ayuse"
+        elif parts == ["are", "yous"]:
+            token = "ayus"
     if len(token) > len(target) + 2:
         return 0.0
     if token == target:

@@ -79,7 +79,7 @@ async def test_create_and_read_server_owned_fields(client: AsyncClient) -> None:
     assert meeting["user_id"] == "demo"
     assert meeting["status"] == "scheduled"
     assert meeting["auto_mode"] is False
-    assert meeting["bot_name"] == "Sam (AI notetaker)"
+    assert meeting["bot_name"] == "Sam - AI notetaker"
     assert meeting["nicknames"] == ["Sammy"]
     assert meeting["rules"][0]["id"] and meeting["rules"][0]["id"] != "client"
     assert datetime.fromisoformat(meeting["created_at"]).tzinfo is not None

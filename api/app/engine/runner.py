@@ -33,6 +33,10 @@ def get_runner(meeting_id: str) -> "MeetingRunner | None":
     return _running.get(meeting_id)
 
 
+def live_runner_active() -> bool:
+    return any(runner.meeting.source_kind == "live" for runner in _running.values())
+
+
 async def stop_all_runners() -> None:
     await asyncio.gather(*(runner.stop() for runner in list(_running.values())))
 
@@ -83,6 +87,7 @@ class MeetingRunner:
         self._alerts: list[Alert] = []
         self._deliveries: list[asyncio.Task[None]] = []
         self._stop_requested = asyncio.Event()
+        self._stopped_locally = False
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> bool:
@@ -99,6 +104,7 @@ class MeetingRunner:
             await self._task
 
     async def stop(self) -> None:
+        self._stopped_locally = True
         self._stop_requested.set()
         if self._task is not None:
             await asyncio.shield(self._task)
@@ -114,16 +120,34 @@ class MeetingRunner:
         meeting_id = self.meeting.meeting_id
         try:
             try:
-                live = await self.store.update_meeting(
-                    meeting_id, status="live", joined_at=self._clock(), ended_at=None, error=None
-                )
-                if live is None:
-                    raise LookupError("Meeting no longer exists")
-                self.meeting = live
-                self._alerts = await self.store.list_alerts(meeting_id)
+                # Live admission comes from Vexa. Only /im-in records the user's arrival.
+                if self.meeting.source_kind != "live":
+                    live = await self.store.update_meeting(
+                        meeting_id,
+                        status="live",
+                        joined_at=self._clock(),
+                        ended_at=None,
+                        error=None,
+                    )
+                    if live is None:
+                        raise LookupError("Meeting no longer exists")
+                    self.meeting = live
                 await self._consume()
             finally:
                 await self._finish_deliveries()
+
+            if (
+                self.meeting.source_kind == "live"
+                and self.meeting.vexa_status == "failed"
+                and not self._stopped_locally
+            ):
+                await self.store.update_meeting(
+                    meeting_id,
+                    status="failed",
+                    error="The Vexa bot failed.",
+                    ended_at=self._clock(),
+                )
+                return
 
             # Day 3: generate the meeting summary from the fully persisted transcript here.
             await self.store.update_meeting(meeting_id, status="ended", ended_at=self._clock())
@@ -164,8 +188,10 @@ class MeetingRunner:
     async def _read_lines(self, queue: asyncio.Queue[TranscriptLine | None]) -> bool:
         unchecked = False
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(self._stop_source())
+            stopper = tasks.create_task(self._stop_source())
             try:
+                # A failed history read must release a live bot just like a failed poll.
+                self._alerts = await self.store.list_alerts(self.meeting.meeting_id)
                 async for line in self.source.lines():
                     await queue.put(line)
                     self._window.append(line)
@@ -179,6 +205,9 @@ class MeetingRunner:
                         unchecked = False
             finally:
                 self._stop_requested.set()
+                # Even a synchronous failure can precede the stopper's first turn.
+                # Wait here before the TaskGroup cancels its outstanding children.
+                await stopper
         return unchecked
 
     async def _check(self) -> None:

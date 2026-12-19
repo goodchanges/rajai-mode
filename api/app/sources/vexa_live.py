@@ -1,0 +1,160 @@
+"""Buffered polling of the Vexa v0.12.28 transcript for one live meeting."""
+
+import asyncio
+
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError
+
+from app.models import Meeting
+from app.sources.base import BufferedSource
+from app.store.base import Store
+from app.vexa_client import VexaClient, VexaError
+
+STATUS_POLL_S = 5.0
+STOP_GRACE_S = 3.0
+TERMINAL = {"completed", "failed"}
+
+
+# vendor/vexa/core/meetings/services/meeting-api/src/meeting_api/collector/adapters.py
+# :301-314,377-395,429-472 merges persisted and mutable segments into each snapshot.
+class _Segment(BaseModel):
+    segment_id: str | None = Field(default=None, coerce_numbers_to_str=True)
+    start: FiniteFloat
+    end: FiniteFloat
+    text: str
+    speaker: str | None = None
+
+
+class VexaLiveSource(BufferedSource):
+    def __init__(
+        self,
+        meeting: Meeting,
+        vexa_client: VexaClient,
+        poll_s: float = 2.0,
+        *,
+        store: Store | None = None,
+        leave_on_stop: bool = False,
+    ) -> None:
+        super().__init__(meeting.meeting_id)
+        if not meeting.platform or not meeting.native_meeting_id:
+            raise ValueError("Live capture needs a Vexa platform and native meeting ID")
+        self._room = (meeting.platform, meeting.native_meeting_id)
+        self._meeting = meeting
+        self._client = vexa_client
+        self._poll_s = poll_s
+        self._store = store
+        self._finish = asyncio.Event()
+        self._leave_on_stop = leave_on_stop
+        self._leave_lock = asyncio.Lock()
+        self._left = False
+        self._seen: set[str | tuple[float, str]] = set()
+
+    async def _restore(self) -> None:
+        if self._store is None or self._meeting.t0 is None:
+            return
+        # Snapshots include earlier lines. Resume after the last *persisted* line so
+        # a restart neither repeats it nor loses anything that was still buffered.
+        while page := await self._store.get_transcript(self.meeting_id, after_seq=self._seq - 1):
+            for line in page:
+                self._seen.add(line.segment_id or (line.start_s, line.text))
+            self._seq = page[-1].seq + 1
+
+    async def _fetch(self) -> None:
+        snapshot = await self._client.get_transcript(*self._room)
+        try:
+            completed = [
+                _Segment.model_validate(item) for item in snapshot if item.get("completed") is True
+            ]
+        except ValidationError:
+            raise VexaError("Vexa returned an invalid completed segment.") from None
+        if not completed:
+            return
+        completed.sort(key=lambda seg: seg.start)
+        # vendor/vexa/core/meetings/services/bot/src/pipeline.ts:124-132,179-184,213-228
+        # uses epoch seconds. A draft can move, so only confirmed speech anchors the clock.
+        t0 = self._meeting.t0
+        if t0 is None:
+            t0 = self._meeting.t0 = completed[0].start
+            if self._store is not None:
+                await self._store.update_meeting(self.meeting_id, t0=t0)
+        for seg in completed:
+            # A late confirmation from an overlapping speaker can predate the anchor.
+            start_s = round(seg.start - t0, 6)
+            key = seg.segment_id or (start_s, seg.text)
+            if key in self._seen:
+                continue
+            self._seen.add(key)
+            self._emit(
+                seg.speaker or "Speaker 1",
+                seg.text,
+                max(0.0, start_s),
+                max(0.0, start_s, round(seg.end - t0, 6)),
+                segment_id=seg.segment_id,
+            )
+
+    async def _update_status(self) -> str:
+        # vendor/vexa/docs/docs/api/meetings.mdx:69-77. Keep the lobby visible
+        # as joining until Vexa confirms admission. The runner owns the final state.
+        status = await self._client.get_meeting_status(*self._room)
+        meeting = self._meeting
+        if status != meeting.vexa_status or (status == "active" and meeting.status != "live"):
+            meeting.vexa_status = status
+            if status == "active":
+                meeting.status = "live"
+            if self._store is not None:
+                await self._store.update_meeting(
+                    self.meeting_id, vexa_status=status, status=meeting.status
+                )
+        return status
+
+    async def _capture(self) -> None:
+        await self._restore()
+        loop = asyncio.get_running_loop()
+        next_poll = next_status = loop.time()
+        while not self._finish.is_set():
+            if loop.time() >= next_poll:
+                await self._fetch()
+                next_poll = loop.time() + self._poll_s
+            if self._finish.is_set():
+                break
+            if loop.time() >= next_status:
+                if await self._update_status() in TERMINAL:
+                    break
+                next_status = loop.time() + STATUS_POLL_S
+            try:
+                async with asyncio.timeout_at(min(next_poll, next_status)):
+                    await self._finish.wait()
+            except TimeoutError:
+                pass
+        if self._left and self._meeting.vexa_status in {"active", "stopping"}:
+            await self._wait_for_flush()
+        await self._fetch()
+
+    async def _wait_for_flush(self) -> None:
+        # Under vendor/vexa/core/meetings/services, meeting-api/src/meeting_api/
+        # lifecycle/stop_router.py:219-229,298-324 returns "stopping" before
+        # bot/src/orchestrator.ts:387-405 finishes publishing the last speech.
+        try:
+            async with asyncio.timeout(STOP_GRACE_S):
+                while await self._update_status() == "stopping":
+                    await asyncio.sleep(0.25)
+        except (TimeoutError, VexaError):
+            # Still attempt the final transcript read if the status check timed out.
+            pass
+
+    async def leave(self) -> None:
+        """Ask the bot to leave once, whether initiated by HTTP or by runner cleanup."""
+        async with self._leave_lock:
+            if not self._left and self._meeting.vexa_status not in TERMINAL:
+                await self._client.stop_bot(*self._room)
+                self._left = True
+
+    async def stop(self) -> None:
+        # On shutdown or a polling error, the API still owns the bot. Let lines()
+        # drain the final snapshot instead of cancelling the buffered capture task.
+        try:
+            if self._leave_on_stop:
+                await self.leave()
+        finally:
+            self._finish.set()
+            if self._task is not None:
+                await asyncio.gather(self._task, return_exceptions=True)

@@ -69,7 +69,7 @@ async def test_concurrent_start_and_stop(client: AsyncClient) -> None:
     assert (await client.get("/meetings/m/transcript")).json() == []
 
 
-@pytest.mark.parametrize("action", ["start", "stop"])
+@pytest.mark.parametrize("action", ["start", "stop", "im-in"])
 async def test_api_key_and_ownership(client: AsyncClient, store: MemoryStore, action: str) -> None:
     assert (await client.post(f"/meetings/missing/{action}")).status_code == 404
     await store.update_meeting("m", user_id="other")
@@ -78,9 +78,11 @@ async def test_api_key_and_ownership(client: AsyncClient, store: MemoryStore, ac
     assert (await client.post(f"/meetings/m/{action}")).status_code == 401
 
 
-async def test_unsupported_sources(client: AsyncClient, store: MemoryStore) -> None:
+async def test_missing_live_url_and_unsupported_audio(
+    client: AsyncClient, store: MemoryStore
+) -> None:
     await store.update_meeting("m", source_kind="live")
-    assert (await client.post("/meetings/m/start")).status_code == 501
+    assert (await client.post("/meetings/m/start")).status_code == 400
     await store.update_meeting("m", source_kind="replay_audio")
     response = await client.post("/meetings/m/start")
     assert response.status_code == 400

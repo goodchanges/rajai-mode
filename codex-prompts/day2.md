@@ -179,40 +179,38 @@ Run pytest and ruff; fix until green.
 
 ## 2.6 Deploy to the server and test end to end
 
-**You do first:** nothing.
+**You do first:** nothing. Codex deploys through SSM, as in 2.3.
 
 ```text
-Read AGENTS.md, deploy/ec2/RUNBOOK.md and deploy/ec2/docker-compose.yml.
+Read AGENTS.md (it changed: the demo uses Teams, the bot name uses a dash), deploy/ec2/RUNBOOK.md and docs/stt-check.md.
 
-Task: run our API on the server next to Vexa, behind CloudFront.
+Task: run our API on the server next to Vexa, behind CloudFront, and deploy it yourself through SSM.
 
-1. api/Dockerfile: python:3.12-slim, install ffmpeg, a non-root user, pip install -r requirements.txt, copy app/ and scripts/, CMD uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*". Add api/.dockerignore (.venv, tests caches, .env).
-2. deploy/ec2/docker-compose.yml: add service api (build context ../../api, network_mode host so it can reach Vexa at 127.0.0.1:18056, env_file /opt/rajai/api/.env, volume /opt/rajai/fixtures:/app/fixtures:ro, restart unless-stopped, a healthcheck on /health).
-   Make sure the api's fixtures path works both locally (repo-root fixtures/) and in the container (/app/fixtures): add a FIXTURES_DIR setting with the right default and use it everywhere.
-3. deploy/ec2/update.sh: git pull in /opt/rajai, `docker compose -f deploy/ec2/docker-compose.yml up -d --build`, then curl http://127.0.0.1:8000/health and print the result.
-4. RUNBOOK.md: a section "Our services" with: create /opt/rajai/api/.env from .env.example (list exactly which values differ on the server: STORE=dynamo, RUN_SCHEDULER_POLLER=true, VEXA_API_URL=http://127.0.0.1:18056, VEXA_API_KEY, WEB_BASE_URL (the Amplify URL from day 3; localhost for now), all the table/bucket/queue values, VAPID values; and that AWS credentials come from the instance role, so no AWS keys go in this file), run update.sh, and test from my PC through CloudFront: `Invoke-RestMethod https://<ApiUrl>/health`.
-5. scripts/live_smoke.py: run from my PC against ApiUrl with my API key: creates a live meeting for a Meet URL passed as an argument, starting 3 minutes from now (IST), with the four practice rules and display_name from fixtures/practice.config.json; then every 5 s prints status, vexa_status, the newest transcript lines and any new alerts, until the meeting ends or Ctrl+C. Settings via args/env: API_URL, API_KEY.
+1. api/Dockerfile: python:3.12-slim, install ffmpeg, a non-root user, pip install -r requirements.txt, copy app/ and scripts/, CMD uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*". Add api/.dockerignore (.venv, caches, .env, tests). faster-whisper is only used by scripts/make_fixture.py; if it makes the image much bigger, move it to a separate requirements file the server doesn't install, and say so.
+2. deploy/ec2/docker-compose.yml: service api (build context ../../api, network_mode host so it reaches Vexa at 127.0.0.1:18056, env_file /opt/rajai/api/.env, volume /opt/rajai/fixtures:/app/fixtures:ro, restart unless-stopped, healthcheck on /health). FIXTURES_DIR must work locally (repo-root fixtures/) and in the container (/app/fixtures).
+3. deploy/ec2/update.sh: git pull in /opt/rajai, `docker compose -f deploy/ec2/docker-compose.yml up -d --build`, then curl http://127.0.0.1:8000/health.
+4. Server env file /opt/rajai/api/.env (mode 600, owner root). Never put secrets in SSM command text, logs or my chat. Do it like this:
+   - Build it on my PC from api/.env with these server overrides: STORE=dynamo, RUN_SCHEDULER_POLLER=false (scheduling isn't built yet), VEXA_API_URL=http://127.0.0.1:18056, FIXTURES_DIR=/app/fixtures, WEB_BASE_URL=http://localhost:3000 (changed on day 3), and REMOVE any AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/AWS_PROFILE lines (the server uses its instance role).
+   - Move it with a presigned S3 PUT/GET pair that expires in 5 minutes (upload from my PC, curl the GET URL on the server), then delete the S3 object.
+   - On the server, mint a Vexa API key with the RUNBOOK step-4 command and append VEXA_API_KEY=<key> to the file without printing it.
+   - Check the instance role (infra/template.yaml) allows everything the API calls: the four DynamoDB tables and the GSI, the S3 bucket, bedrock:InvokeModel/Converse on the apac Nova profiles, polly:SynthesizeSpeech. If something is missing, add it, deploy the stack update and say what you added.
+5. Start the server with infra/server-start.ps1, install and run (git pull of /opt/rajai first, so commit and push nothing yourself: tell me to push first if the server needs new files, and wait), then prove from my PC: `Invoke-RestMethod https://d8ng0e1f9ivws.cloudfront.net/health` and an authenticated GET /meetings through CloudFront. Then create a replay meeting through CloudFront (replay_name practice, speed 10) and confirm alerts are stored in DynamoDB, which proves Bedrock and Polly work from the server.
+6. scripts/live_smoke.py, run from my PC: `python -m scripts.live_smoke <teams link>` with API_URL and API_KEY from env or args. It creates a live meeting with display_name, nicknames and the four rules from fixtures/practice.config.json, calls /start right away, then every 5 s prints status, vexa_status, new transcript lines and new alerts, until the meeting ends or Ctrl+C (on Ctrl+C it calls /stop). Never print the Teams passcode.
+7. RUNBOOK.md: a short "Our services" section with what you did (update.sh, how the env file is made, how to check health).
 
-Run the tests, build the Docker image locally only if Docker is available (it may not be on my PC; then say so), and report.
+Leave the server RUNNING at the end (I'll do the live Teams test next) and tell me so. Run pytest and ruff. Don't commit.
 ```
 
-**You do (on the server):** follow the RUNBOOK's "Our services" section, then from your PC:
+**You do: the end-to-end test** (about 15 minutes, with Swayam if possible)
 
-```powershell
-Invoke-RestMethod https://<ApiUrl>/health
-```
-
-Then the **end-to-end test** with your friend:
-
-1. Create a Google Meet. Run `python -m scripts.live_smoke https://meet.google.com/<id>` from `api/` with `API_URL` and `API_KEY` set.
-2. About 2 minutes later (start minus 60 s), "Ayush - AI notetaker" asks to join. Admit it.
-3. Your friend says the four trigger lines from the day-1 script, spaced a minute apart.
-4. Watch alerts appear in the smoke output; your phone gets a push for each (after day 3's phone setup; until then, desktop Chrome).
-5. Leave the meeting; the bot leaves within ~2 minutes and the status becomes `ended`.
-
-Then try one **Zoom** link and one **Teams** link with `POST /meetings` + "join now". Note what happens; the demo only needs Meet. (Zoom joins through the web client; the host may need to allow it.)
-
-Finally stop the server: `.\infra\server-stop.ps1`.
+1. Push first if Codex asked you to.
+2. Turn on alerts in desktop Chrome: run `npm run dev` in `web\`, open http://localhost:3000/settings, click **Turn on alerts**. (Phone alerts come on day 3.)
+3. Start a Teams meeting and copy its link from inside the meeting (People → Share invite → Copy meeting link).
+4. In `api\`: `$env:API_URL="https://d8ng0e1f9ivws.cloudfront.net"; $env:API_KEY="<your API_KEY>"; python -m scripts.live_smoke "<teams link>"`
+5. Admit **Ayush - AI notetaker** within 30 seconds.
+6. Swayam (or you) says the four trigger lines from the day-1 script, about a minute apart.
+7. Watch the alerts appear in the smoke output and as desktop notifications.
+8. Leave the meeting; the bot leaves within about 2 minutes and the status becomes `ended`. Then stop the server: `.\infra\server-stop.ps1`.
 
 ---
 

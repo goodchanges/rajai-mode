@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
@@ -14,11 +14,14 @@ from app.alerts import polly
 from app.alerts.dispatcher import AlertDispatcher
 from app.config import get_settings
 from app.engine.ai_check import AiChecker
-from app.engine.runner import MeetingRunner, get_runner, stop_all_runners
-from app.models import Alert, Meeting, Rule, TranscriptLine, User
+from app.engine.runner import MeetingRunner, get_runner, live_runner_active, stop_all_runners
+from app.models import Alert, Meeting, Rule, TranscriptLine, User, utc_now
 from app.schemas import AlertDetail, FeedbackInput, MeetingInput, PushEndpoint, PushSubscription
+from app.sources.base import TranscriptSource
 from app.sources.transcript_file import TranscriptFileSource
+from app.sources.vexa_live import VexaLiveSource
 from app.store import Store, get_store
+from app.vexa_client import VexaClient, VexaError
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +47,10 @@ def replay_path(directory: Path, name: str | None) -> Path:
     return path
 
 
-def create_app() -> FastAPI:
+def create_app(*, vexa_client: VexaClient | None = None) -> FastAPI:
     settings = get_settings()
+    vexa = vexa_client or VexaClient(settings)
+    live_lock = asyncio.Lock()
     # Serialize read-modify-write operations for the single demo user.
     user_lock = asyncio.Lock()
 
@@ -53,10 +58,11 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if not settings.API_KEY:
             logger.warning("API_KEY is empty. API authentication is disabled.")
-        try:
-            yield
-        finally:
-            await stop_all_runners()
+        async with aclosing(vexa):
+            try:
+                yield
+            finally:
+                await stop_all_runners()
 
     async def require_api_key(
         request: Request,
@@ -101,6 +107,61 @@ def create_app() -> FastAPI:
     async def get_meeting(meeting: MeetingDep) -> Meeting:
         return meeting
 
+    def launch(meeting: Meeting, source: TranscriptSource, store: Store) -> None:
+        runner = MeetingRunner(
+            meeting,
+            source,
+            store,
+            AiChecker(settings=settings),
+            AlertDispatcher(store, settings, user_lock),
+            settings,
+        )
+        if not runner.start():
+            raise HTTPException(status_code=409, detail="Meeting is already running")
+
+    async def start_live(meeting_id: str, store: Store) -> dict[str, str]:
+        # Reserve the single demo user's start/stop operations across the remote POST.
+        async with live_lock:
+            if get_runner(meeting_id) is not None:
+                raise HTTPException(status_code=409, detail="Meeting is already running")
+            if live_runner_active():
+                raise HTTPException(status_code=409, detail="Another live meeting is running")
+            meeting = await require_meeting(meeting_id, store)
+            if not meeting.meeting_url:
+                raise HTTPException(status_code=400, detail="Missing meeting URL")
+            await store.update_meeting(
+                meeting_id, status="joining", error=None, ended_at=None, vexa_status=None
+            )
+            try:
+                platform, native_id, raw = await vexa.request_bot(
+                    meeting.meeting_url, meeting.passcode, meeting.bot_name
+                )
+            except VexaError as exc:
+                await store.update_meeting(
+                    meeting_id, status="failed", error=str(exc), ended_at=utc_now()
+                )
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+            try:
+                started = await store.update_meeting(
+                    meeting_id,
+                    platform=platform,
+                    native_meeting_id=native_id,
+                    vexa_status=raw.get("status"),
+                )
+                if started is None:
+                    raise HTTPException(status_code=404, detail="Meeting not found")
+                source = VexaLiveSource(started, vexa, store=store, leave_on_stop=True)
+                launch(started, source, store)
+            except (Exception, asyncio.CancelledError):
+                # No runner owns the bot if persistence or startup failed after POST.
+                try:
+                    await vexa.stop_bot(platform, native_id)
+                except VexaError:
+                    logger.error("Could not release bot for meeting %s", meeting_id)
+                raise
+            return {"status": "joining"}
+
     @app.post("/meetings/{meeting_id}/start", status_code=202)
     async def start_meeting(
         meeting: MeetingDep,
@@ -112,23 +173,44 @@ def create_app() -> FastAPI:
                 status_code=400, detail="Audio replay is not supported; use replay_transcript"
             )
         if meeting.source_kind == "live":
-            raise HTTPException(status_code=501, detail="Live meetings are not supported yet")
+            return await start_live(meeting.meeting_id, store)
         path = await asyncio.to_thread(replay_path, settings.FIXTURES_DIR, meeting.replay_name)
         source = TranscriptFileSource(meeting.meeting_id, path, speed=speed)
-        runner = MeetingRunner(
-            meeting,
-            source,
-            store,
-            AiChecker(settings=settings),
-            AlertDispatcher(store, settings, user_lock),
-            settings,
-        )
-        if not runner.start():
-            raise HTTPException(status_code=409, detail="Meeting is already running")
+        launch(meeting, source, store)
         return {"status": "live"}
+
+    async def stop_live(meeting_id: str, store: Store, *, joined: bool) -> dict[str, str]:
+        async with live_lock:
+            meeting = await require_meeting(meeting_id, store)
+            if meeting.status not in {"joining", "live"}:
+                return {"status": meeting.status}
+            runner = get_runner(meeting_id)
+            try:
+                if runner is not None and isinstance(runner.source, VexaLiveSource):
+                    await runner.source.leave()
+                elif meeting.platform and meeting.native_meeting_id:
+                    await vexa.stop_bot(meeting.platform, meeting.native_meeting_id)
+            except VexaError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            if joined and meeting.joined_at is None:
+                await store.update_meeting(meeting_id, joined_at=utc_now())
+            if runner is not None:
+                await runner.stop()
+            else:
+                # A restarted API can still stop a bot using the stored Vexa identifiers.
+                await store.update_meeting(meeting_id, status="ended", ended_at=utc_now())
+            return {"status": (await require_meeting(meeting_id, store)).status}
+
+    @app.post("/meetings/{meeting_id}/im-in")
+    async def im_in(meeting: MeetingDep, store: StoreDep) -> dict[str, str]:
+        if meeting.source_kind != "live":
+            raise HTTPException(status_code=400, detail="Only live meetings have a bot")
+        return await stop_live(meeting.meeting_id, store, joined=True)
 
     @app.post("/meetings/{meeting_id}/stop")
     async def stop_meeting(meeting: MeetingDep, store: StoreDep) -> dict[str, str]:
+        if meeting.source_kind == "live":
+            return await stop_live(meeting.meeting_id, store, joined=False)
         runner = get_runner(meeting.meeting_id)
         if runner is not None:
             await runner.stop()

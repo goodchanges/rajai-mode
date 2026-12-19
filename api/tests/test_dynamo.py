@@ -73,10 +73,13 @@ async def test_meeting_index_and_updates(store: DynamoStore) -> None:
     assert await store.list_meetings("demo") == [new, old]
     assert await store.list_meetings("unknown") == []
     assert await store.get_meeting("a") == old
-    updated = await store.update_meeting("a", status="live", joined_at=start, display_name="Sammy")
+    updated = await store.update_meeting(
+        "a", status="live", joined_at=start, display_name="Sammy", t0=1797660869.124
+    )
     assert updated is not None and updated.status == "live"
     assert updated.rules == old.rules and updated.joined_at == start
-    assert updated.bot_name == "Sammy (AI notetaker)"
+    assert updated.bot_name == "Sammy - AI notetaker"
+    assert updated.t0 == 1797660869.124
     assert await store.get_meeting("a") == updated
     assert await store.update_meeting("missing", status="failed") is None
     assert await store.get_meeting("missing") is None
@@ -84,7 +87,14 @@ async def test_meeting_index_and_updates(store: DynamoStore) -> None:
 
 async def test_transcript_batches_and_pages(store: DynamoStore) -> None:
     lines = [
-        TranscriptLine(meeting_id="m", seq=i, text=str(i), start_s=i + 0.125, end_s=i + 0.875)
+        TranscriptLine(
+            meeting_id="m",
+            seq=i,
+            text=str(i),
+            start_s=i + 0.125,
+            end_s=i + 0.875,
+            segment_id=f"s{i}",
+        )
         for i in range(30)
     ]
     await store.append_transcript_lines(

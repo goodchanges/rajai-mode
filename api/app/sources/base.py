@@ -21,7 +21,15 @@ class BufferedSource(ABC):
         self._stopped = False
         self._seq = 0
 
-    def _emit(self, speaker: str, text: str, start_s: float, end_s: float) -> None:
+    def _emit(
+        self,
+        speaker: str,
+        text: str,
+        start_s: float,
+        end_s: float,
+        *,
+        segment_id: str | None = None,
+    ) -> None:
         line = TranscriptLine(
             meeting_id=self.meeting_id,
             seq=self._seq,
@@ -29,6 +37,7 @@ class BufferedSource(ABC):
             text=text,
             start_s=start_s,
             end_s=end_s,
+            segment_id=segment_id,
         )
         self._queue.put_nowait(line)
         self._seq += 1

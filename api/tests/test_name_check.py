@@ -23,6 +23,8 @@ def matcher() -> NameMatcher:
         ("AYU, over to you.", "AYU", "Ayu", 100, True),
         ("Ay ush, can you help?", "Ay ush", "Ayush", 100, True),
         ("I use, please take this.", "I use", "Ayush", 80, True),
+        ("Are yous, can you help?", "Are yous", "Ayush", 88.89, True),
+        ("I spoke to are yous today.", "are yous", "Ayush", 88.89, False),
         ("Aayush called Ayush.", "Ayush", "Ayush", 100, False),
         ("Ayush left. Ayu, are you back?", "Ayu", "Ayu", 100, True),
     ],
@@ -46,6 +48,8 @@ def test_name_hits(
         "Ayushman, could you please send the link?",
         "I just spoke with the team.",
         "I used the keyboard yesterday.",
+        "Are you sure?",
+        "Are you still there?",
         (
             "An engineer just discussed the weather and the review team plans to release early "
             "next month after the final round of testing."
@@ -67,6 +71,7 @@ def test_no_hit(matcher: NameMatcher, text: str) -> None:
         ("Helen", "Ellen", True),  # Match rating agrees, Metaphone differs.
         ("Lei", "Li", True),  # A short token can qualify through phonetics at 80.
         ("Sam", "I use", False),
+        ("Sam", "are yous", False),
     ],
 )
 def test_matching_thresholds(target: str, spoken: str, expected: bool) -> None:

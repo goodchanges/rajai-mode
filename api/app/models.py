@@ -13,6 +13,14 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def build_bot_name(display_name: str) -> str:
+    allowed = "".join(
+        char for char in display_name if char.isalpha() or char.isdigit() or char in " -'_@."
+    )
+    clean_name = " ".join(allowed.split()) or "Someone"
+    return f"{clean_name} - AI notetaker"
+
+
 class TranscriptLine(BaseModel):
     meeting_id: str
     seq: int = Field(ge=0)
@@ -20,6 +28,7 @@ class TranscriptLine(BaseModel):
     text: str
     start_s: float = Field(ge=0)
     end_s: float = Field(ge=0)
+    segment_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Rule(BaseModel):
@@ -50,6 +59,7 @@ class Meeting(BaseModel):
     start_at: AwareDatetime | None = None
     status: MeetingStatus = "scheduled"
     vexa_status: str | None = None
+    t0: float | None = Field(default=None, allow_inf_nan=False)
     error: str | None = None
     source_kind: SourceKind = "live"
     replay_name: str | None = None
@@ -64,7 +74,7 @@ class Meeting(BaseModel):
     @computed_field
     @property
     def bot_name(self) -> str:
-        return f"{self.display_name} (AI notetaker)"
+        return build_bot_name(self.display_name)
 
     @field_validator("start_at")
     @classmethod
